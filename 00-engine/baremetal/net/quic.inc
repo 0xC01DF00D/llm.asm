@@ -1739,7 +1739,22 @@ quic_build_initial:
     ; Let me just use explicit byte stores
     mov byte [r14],0x00
     mov byte [r14+1],0x39
-    ; ext_len = [rsp+56] (dynamic: 45 or 45+2+dcid_len)
+    ; Compute the transport params size FIRST (before writing ext_len)
+    ; 45 base + 2 + dcid_len if retry, or 45 if no retry
+    mov rax,[rbx+QUIC_CTX.retry_token_len]
+    test rax,rax
+    jz .tp_no_retry
+    mov eax,45
+    add eax,2
+    movzx ecx,byte [rbx+QUIC_CTX.dcid_len]
+    add eax,ecx
+    mov [rsp+56],rax
+    jmp .tp_size_done
+.tp_no_retry:
+    mov eax,45
+    mov [rsp+56],rax
+.tp_size_done:
+    ; NOW write the ext_len
     mov rax,[rsp+56]
     mov byte [r14+2],0x00          ; ext_len high
     mov byte [r14+3],al            ; ext_len low
@@ -1848,10 +1863,11 @@ quic_build_initial:
     mov rax,[rsp+56]
     add rax,4                      ; +4 for the ext type/len header
     add r14,rax
-    ; Patch ext_len: old + 37
+    ; Patch ext_len: old + [rsp+56] + 4 (ext header: type 2B + len 2B)
     movzx eax,word [r15]
     rol ax,8
     add eax,[rsp+56]
+    add eax,4
     mov [r15],ax
     rol word [r15],8               ; BE store
     ; Patch the handshake message length (at crypto_tx+5+1, 3 bytes BE)

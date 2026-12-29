@@ -633,12 +633,10 @@ tls13_build_client_hello:
     add r15,7
     ; supported_groups: x25519
     PUT16 [r15],0x000a
-    PUT16 [r15+2],8              ; ext data len = 8 (2 list_len + 6 data = 3 groups)
-    PUT16 [r15+4],6              ; list_len = 6 (3 groups × 2 bytes)
+    PUT16 [r15+2],4              ; ext data len = 4
+    PUT16 [r15+4],2              ; list_len = 2
     PUT16 [r15+6],0x001d         ; x25519
-    PUT16 [r15+8],0x0017         ; secp256r1
-    PUT16 [r15+10],0x0018        ; secp384r1
-    add r15,12
+    add r15,8
     ; psk_key_exchange_modes: psk_dhe_ke (required by some servers)
     PUT16 [r15],0x002d
     PUT16 [r15+2],2              ; ext data len = 2
