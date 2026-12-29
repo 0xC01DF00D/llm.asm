@@ -633,17 +633,33 @@ tls13_build_client_hello:
     add r15,7
     ; supported_groups: x25519
     PUT16 [r15],0x000a
-    PUT16 [r15+2],4
-    PUT16 [r15+4],2
-    PUT16 [r15+6],0x001d
-    add r15,8
-    ; signature_algorithms: ecdsa_secp256r1_sha256 + rsa_pss_rsae_sha256
+    PUT16 [r15+2],8              ; ext data len = 8 (2 list_len + 6 data = 3 groups)
+    PUT16 [r15+4],6              ; list_len = 6 (3 groups × 2 bytes)
+    PUT16 [r15+6],0x001d         ; x25519
+    PUT16 [r15+8],0x0017         ; secp256r1
+    PUT16 [r15+10],0x0018        ; secp384r1
+    add r15,12
+    ; psk_key_exchange_modes: psk_dhe_ke (required by some servers)
+    PUT16 [r15],0x002d
+    PUT16 [r15+2],2              ; ext data len = 2
+    mov byte [r15+4],1           ; modes list len = 1
+    mov byte [r15+5],1           ; psk_dhe_ke
+    add r15,6
+    ; signature_algorithms: comprehensive list (matching Go TLS defaults)
+    ; rsa_pkcs1_sha256, ecdsa_p256_sha256, rsa_pss_rsae_sha256,
+    ; ed25519, rsa_pkcs1_sha384, ecdsa_p384_sha384
     PUT16 [r15],0x000d
-    PUT16 [r15+2],6
-    PUT16 [r15+4],4
-    PUT16 [r15+6],0x0403
-    PUT16 [r15+8],0x0804
-    add r15,10
+    PUT16 [r15+2],0x0012          ; ext data len = 18 (2 list_len + 16 data = 8 algs)
+    PUT16 [r15+4],0x0010          ; list_len = 16 (8 algorithms × 2 bytes)
+    PUT16 [r15+6],0x0401          ; rsa_pkcs1_sha256
+    PUT16 [r15+8],0x0501          ; rsa_pkcs1_sha384
+    PUT16 [r15+10],0x0403         ; ecdsa_secp256r1_sha256
+    PUT16 [r15+12],0x0503         ; ecdsa_secp384r1_sha384
+    PUT16 [r15+14],0x0804         ; rsa_pss_rsae_sha256
+    PUT16 [r15+16],0x0805         ; rsa_pss_rsae_sha384
+    PUT16 [r15+18],0x0807         ; ed25519
+    PUT16 [r15+20],0x0806         ; rsa_pss_pss_sha256
+    add r15,22
     ; key_share: x25519 public
     PUT16 [r15],0x0033
     PUT16 [r15+2],38            ; ext data len = list(2) + entry(2+2+32)
