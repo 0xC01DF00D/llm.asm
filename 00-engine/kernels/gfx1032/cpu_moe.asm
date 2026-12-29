@@ -89,8 +89,10 @@ cm_job:     resd 16                     ; 0: cm_layer, 1: cm_batch, 2: cm_run_pa
 cm_pfn:     resq 1                      ; function ptr for cm_run_parallel
 cb_n:       resd 1
 cb_nue:     resd 1
-cb_next:    resd 16 * 4                 ; work counters: gate|up, h, down, sum
-cb_bar:     resd 16 * 3
+cb_ncpu:    resd 1
+cb_hx:      resq 1
+cb_next:    resd 16 * 5                 ; work counters: p1, ph, p2, p4, p0(cpt)
+cb_bar:     resd 16 * 5                 ; barriers: p1, ph, p2, p0, sort
 cb_cnt:     resd Q_NE_CB
 cb_ue:      resd Q_NE_CB                ; used experts
 cb_uoff:    resd Q_NE_CB                ; their first pair
@@ -106,7 +108,6 @@ cb_Y:       resd CB_Q * 2048
 cb_hy:      resq 1
 ; int8 activations (Q8_K style: one f32 scale per 256 values)
 alignb 64
-cb_xtmp:    resd 2048                   ; one token's x, cached
 cb_xq:      resb PF_T * 2048
 cb_xd:      resd PF_T * 8
 cb_hq:      resb CB_Q * 512
@@ -729,128 +730,30 @@ q4k_row:
 
 ; ================================================================ batched ===
 ; cm_batch(rdi = in slots, rsi = out slots, rdx = desc, ecx = n <= PF_T)
-;   in slot t (stride CB_HX): x f32[2048] | ids u32[8] at +8192 | wts f32[8] at +8448
-;   out slot t (stride CB_HY): f32[2048] = sum_k wts[k] * expert_{ids[k]}(x_t)
+;   in slot t (stride CB_HX, 32-byte aligned): x f32[2048] | ids u32[8] at +8192 | wts f32[8] at +8448
+;   out slot t (stride CB_HY, 32-byte aligned): f32[2048] = sum_k wts[k] * expert_{ids[k]}(x_t)
 ; Each picked expert's rows are read once for all the tokens that picked it.
 cm_batch:
     push    rbx
+    push    rbp
     push    r12
     push    r13
     push    r14
-    mov     r12, rdi
+    push    r15
+    sub     rsp, 8
+    mov     [cb_hx], rdi
     mov     [cb_hy], rsi
     mov     [cb_n], ecx
-    mov     r13d, ecx
     mov     rax, [rdx]
     mov     [cm_desc], rax
     mov     rax, [rdx + 8]
     mov     [cm_desc + 8], rax
     mov     rax, [rdx + 16]
     mov     [cm_desc + 16], rax
-    ; x, ids, wts of every token into cached memory
-    xor     r14d, r14d
-.cpt:
-    cmp     r14d, r13d
-    jae     .cpd
-    mov     rsi, r14
-    shl     rsi, 14                         ; * CB_HX
-    add     rsi, r12
-    lea     rdi, [cb_xtmp]
-    xor     ecx, ecx
-.cpx:
-    vmovntdqa ymm0, [rsi + rcx]
-    vmovntdqa ymm1, [rsi + rcx + 32]
-    vmovdqa [rdi + rcx], ymm0
-    vmovdqa [rdi + rcx + 32], ymm1
-    add     ecx, 64
-    cmp     ecx, 8192
-    jb      .cpx
-    vmovntdqa ymm0, [rsi + 8192]
-    vmovntdqa ymm1, [rsi + 8448]
-    mov     rax, r14
-    shl     rax, 5
-    lea     rcx, [cb_ids]
-    vmovdqu [rcx + rax], ymm0
-    lea     rcx, [cb_w]
-    vmovdqu [rcx + rax], ymm1
-    lea     rdi, [cb_xtmp]
-    mov     rsi, r14
-    shl     rsi, 11
-    lea     rax, [cb_xq]
-    add     rsi, rax
-    mov     rdx, r14
-    shl     rdx, 5
-    lea     rax, [cb_xd]
-    add     rdx, rax
-    xor     ecx, ecx
-    mov     r8d, 2048
-    call    q8k_quant
-    inc     r14d
-    jmp     .cpt
-.cpd:
-    ; counting sort of the pairs by expert
-    lea     rdi, [cb_cnt]
-    xor     eax, eax
-    mov     ecx, Q_NE_CB
-    rep stosd
-    lea     r8, [cb_ids]
-    lea     r9, [cb_cnt]
-    mov     r10d, r13d
-    shl     r10d, 3                         ; pairs
-    xor     ecx, ecx
-.cnt:
-    cmp     ecx, r10d
-    jae     .cntd
-    mov     eax, [r8 + rcx * 4]
-    and     eax, Q_NE_CB - 1
-    mov     [r8 + rcx * 4], eax
-    inc     dword [r9 + rax * 4]
-    inc     ecx
-    jmp     .cnt
-.cntd:
-    ; used experts, their offsets; cb_cnt becomes the running fill offset
-    xor     ecx, ecx                        ; expert
-    xor     edx, edx                        ; offset
-    xor     r11d, r11d                      ; used count
-    lea     rsi, [cb_ue]
-    lea     rdi, [cb_uoff]
-    lea     rbx, [cb_ucnt]
-.ue:
-    mov     eax, [r9 + rcx * 4]
-    mov     [r9 + rcx * 4], edx
-    test    eax, eax
-    jz      .uen
-    mov     [rsi + r11 * 4], ecx
-    mov     [rdi + r11 * 4], edx
-    mov     [rbx + r11 * 4], eax
-    add     edx, eax
-    inc     r11d
-.uen:
-    inc     ecx
-    cmp     ecx, Q_NE_CB
-    jb      .ue
-    mov     [cb_nue], r11d
-%ifdef CBPROF
-    add     [cb_prof + 32], r11
-    inc     qword [cb_prof + 40]
-%endif
-    lea     rsi, [cb_q]
-    lea     rdi, [cb_qof]
-    xor     ecx, ecx
-.fill:
-    cmp     ecx, r10d
-    jae     .filld
-    mov     eax, [r8 + rcx * 4]
-    mov     edx, [r9 + rax * 4]
-    inc     dword [r9 + rax * 4]
-    mov     [rsi + rdx * 4], ecx
-    mov     [rdi + rcx * 4], edx
-    inc     ecx
-    jmp     .fill
-.filld:
+    ; Wake all threads immediately: Phase 0 (.p0), Sort (t0), Phases 1/H/2, Phase 4 (merge).
     lea     rdi, [cb_next]
     xor     eax, eax
-    mov     ecx, 16 * 7
+    mov     ecx, 16 * 10
     rep stosd
     mov     dword [cm_job], 1
     mov     ebx, [cm_gen]
@@ -886,9 +789,12 @@ cm_batch:
     mov     dword [cm_job], 0
     sfence
     vzeroupper
+    add     rsp, 8
+    pop     r15
     pop     r14
     pop     r13
     pop     r12
+    pop     rbp
     pop     rbx
     ret
 
@@ -956,11 +862,119 @@ cb_work:
     push    r13
     push    r14
     push    r15
-    sub     rsp, 120
-    mov     [rsp + 112], edi                ; tid
+    sub     rsp, 8456                       ; 256 + 8192 (per-thread xtmp at [rsp + 256]; +8 keeps 16B alignment)
+    mov     [rsp + 208], edi                ; tid
+    ; ---- phase 0: parallel copy hx + q8k_quant across all 8 threads
+.p0:
+    mov     eax, 1
+    lock xadd [cb_next + 256], eax
+    cmp     eax, [cb_n]
+    jae     .p0d
+    mov     r14d, eax
+    mov     rsi, r14
+    shl     rsi, 14                         ; * CB_HX
+    add     rsi, [cb_hx]
+    lea     rdi, [rsp + 256]
+    xor     ecx, ecx
+.p0x:
+    vmovntdqa ymm0, [rsi + rcx]
+    vmovntdqa ymm1, [rsi + rcx + 32]
+    vmovdqu [rdi + rcx], ymm0
+    vmovdqu [rdi + rcx + 32], ymm1
+    add     ecx, 64
+    cmp     ecx, 8192
+    jb      .p0x
+    vmovntdqa ymm0, [rsi + 8192]
+    vmovntdqa ymm1, [rsi + 8448]
+    mov     rax, r14
+    shl     rax, 5
+    lea     rcx, [cb_ids]
+    vmovdqu [rcx + rax], ymm0
+    lea     rcx, [cb_w]
+    vmovdqu [rcx + rax], ymm1
+    lea     rdi, [rsp + 256]
+    mov     rsi, r14
+    shl     rsi, 11
+    lea     rax, [cb_xq]
+    add     rsi, rax
+    mov     rdx, r14
+    shl     rdx, 5
+    lea     rax, [cb_xd]
+    add     rdx, rax
+    xor     ecx, ecx
+    mov     r8d, 2048
+    call    q8k_quant
+    jmp     .p0
+.p0d:
+    lea     rdi, [cb_bar + 192]
+    call    cb_sync
+    ; ---- thread 0: counting sort of picked experts
+    cmp     dword [rsp + 208], 0
+    jne     .sort_bar
+    lea     rdi, [cb_cnt]
+    xor     eax, eax
+    mov     ecx, Q_NE_CB
+    rep stosd
+    lea     r8, [cb_ids]
+    lea     r9, [cb_cnt]
+    mov     r10d, [cb_n]
+    shl     r10d, 3
+    xor     ecx, ecx
+.cnt:
+    cmp     ecx, r10d
+    jae     .cntd
+    mov     eax, [r8 + rcx * 4]
+    and     eax, Q_NE_CB - 1
+    mov     [r8 + rcx * 4], eax
+    inc     dword [r9 + rax * 4]
+    inc     ecx
+    jmp     .cnt
+.cntd:
+    xor     ecx, ecx
+    xor     edx, edx
+    xor     r11d, r11d
+    lea     rsi, [cb_ue]
+    lea     rdi, [cb_uoff]
+    lea     rbx, [cb_ucnt]
+.ue:
+    mov     eax, [r9 + rcx * 4]
+    test    eax, eax
+    jz      .uen
+    mov     [r9 + rcx * 4], edx
+    mov     [rsi + r11 * 4], ecx
+    mov     [rdi + r11 * 4], edx
+    mov     [rbx + r11 * 4], eax
+    add     edx, eax
+    inc     r11d
+.uen:
+    inc     ecx
+    cmp     ecx, Q_NE_CB
+    jb      .ue
+    mov     [cb_nue], r11d
+    mov     [cb_ncpu], edx
 %ifdef CBPROF
-    test    edi, edi
-    jnz     .nopt
+    add     [cb_prof + 32], r11
+    inc     qword [cb_prof + 40]
+%endif
+    lea     rsi, [cb_q]
+    lea     rdi, [cb_qof]
+    xor     ecx, ecx
+.fill:
+    cmp     ecx, r10d
+    jae     .sort_bar
+    mov     eax, [r8 + rcx * 4]
+    mov     edx, [r9 + rax * 4]
+    inc     dword [r9 + rax * 4]
+    mov     [rdi + rcx * 4], edx
+    mov     [rsi + rdx * 4], ecx
+    inc     ecx
+    jmp     .fill
+.sort_bar:
+    lea     rdi, [cb_bar + 256]
+    call    cb_sync
+%ifdef CBPROF
+    cmp     dword [rsp + 208], 0
+    jne     .nopt
     rdtsc
     shl     rdx, 32
     or      rax, rdx
@@ -1009,12 +1023,58 @@ cb_work:
 .g1l:
     mov     ebp, [rsp + 8]
     sub     ebp, r13d                       ; left in this expert
+    mov     r12d, [rsp + 4]
+    add     r12d, r13d                      ; first sorted pair of the group
+    cmp     ebp, 8
+    jb      .g1_4
+    ; 8-token fast path (iq4_row8q: 1 weight pass for 8 tokens!)
+    xor     ecx, ecx
+    mov     r8, r12
+.xp8:
+    lea     rax, [cb_q]
+    mov     eax, [rax + r8 * 4]
+    shr     eax, 3
+    mov     rdx, rax
+    shl     rdx, 11
+    lea     r9, [cb_xq]
+    add     rdx, r9
+    mov     [rsp + 16 + rcx * 8], rdx
+    shl     rax, 5
+    lea     r9, [cb_xd]
+    add     rax, r9
+    mov     [rsp + 80 + rcx * 8], rax
+    inc     r8
+    inc     ecx
+    cmp     ecx, 8
+    jb      .xp8
+    lea     r9, [rsp + 16]
+    mov     rsi, r14
+    call    iq4_row8q
+    mov     eax, [rsp + 0]
+    add     eax, [rsp + 12]
+    shl     eax, 2
+    mov     rcx, r12
+    shl     rcx, 12
+    lea     rdx, [cb_G]
+    add     rcx, rdx
+    add     rcx, rax
+    vmovss  [rcx + 0], xmm0
+    vmovss  [rcx + 4096], xmm1
+    vmovss  [rcx + 8192], xmm2
+    vmovss  [rcx + 12288], xmm3
+    vmovss  [rcx + 16384], xmm4
+    vmovss  [rcx + 20480], xmm5
+    vmovss  [rcx + 24576], xmm6
+    vmovss  [rcx + 28672], xmm7
+    add     r13d, 8
+    cmp     r13d, [rsp + 8]
+    jb      .g1l
+    jmp     .g1_rowdone
+.g1_4:
     cmp     ebp, 4
     jbe     .g1n
     mov     ebp, 4
 .g1n:
-    mov     r12d, [rsp + 4]
-    add     r12d, r13d                      ; first sorted pair of the group
     ; xq and xd of the 4 lanes' tokens (repeat the last valid one)
     xor     ecx, ecx
     mov     r8, r12
@@ -1066,6 +1126,7 @@ cb_work:
     add     r13d, 4
     cmp     r13d, [rsp + 8]
     jb      .g1l
+.g1_rowdone:
     add     r14, GU_ROW
     inc     dword [rsp + 12]
     cmp     dword [rsp + 12], 64
@@ -1075,7 +1136,7 @@ cb_work:
     lea     rdi, [cb_bar]
     call    cb_sync
 %ifdef CBPROF
-    cmp     dword [rsp + 112], 0
+    cmp     dword [rsp + 208], 0
     jne     .np0
     rdtsc
     shl     rdx, 32
@@ -1086,13 +1147,11 @@ cb_work:
     mov     [cb_t], rcx
 .np0:
 %endif
-    ; ---- phase h: h = silu(gate) * up and its per-32 sums, per pair
+    ; ---- phase h: h = silu(gate) * up and its per-32 sums, per CPU pair
 .ph:
     mov     eax, 1
     lock xadd [cb_next + 64], eax
-    mov     ecx, [cb_n]
-    shl     ecx, 3
-    cmp     eax, ecx
+    cmp     eax, [cb_ncpu]
     jae     .phd
     mov     r12d, eax
     mov     r13, r12
@@ -1134,7 +1193,7 @@ cb_work:
     lea     rdi, [cb_bar + 64]
     call    cb_sync
 %ifdef CBPROF
-    cmp     dword [rsp + 112], 0
+    cmp     dword [rsp + 208], 0
     jne     .np1
     rdtsc
     shl     rdx, 32
@@ -1176,12 +1235,61 @@ cb_work:
 .g2l:
     mov     ebp, [rsp + 8]
     sub     ebp, r13d
+    mov     r12d, [rsp + 4]
+    add     r12d, r13d
+    cmp     ebp, 8
+    jb      .g2_4
+    ; 8-token fast path (q4k_row8q: 1 weight pass for 8 tokens!)
+    xor     ecx, ecx
+    mov     r8, r12
+.hp8:
+    mov     rax, r8
+    shl     rax, 9
+    lea     rdx, [cb_hq]
+    add     rax, rdx
+    mov     [rsp + 16 + rcx * 8], rax
+    mov     rax, r8
+    shl     rax, 3
+    lea     rdx, [cb_hd]
+    add     rax, rdx
+    mov     [rsp + 80 + rcx * 8], rax
+    mov     rax, r8
+    shl     rax, 5
+    lea     rdx, [cb_hbs]
+    add     rax, rdx
+    mov     [rsp + 144 + rcx * 8], rax
+    inc     r8
+    inc     ecx
+    cmp     ecx, 8
+    jb      .hp8
+    lea     r9, [rsp + 16]
+    mov     rsi, r14
+    call    q4k_row8q
+    mov     eax, [rsp + 0]
+    add     eax, [rsp + 12]
+    shl     eax, 2
+    mov     rcx, r12
+    shl     rcx, 13
+    lea     rdx, [cb_Y]
+    add     rcx, rdx
+    add     rcx, rax
+    vmovss  [rcx + 0], xmm0
+    vmovss  [rcx + 8192], xmm1
+    vmovss  [rcx + 16384], xmm2
+    vmovss  [rcx + 24576], xmm3
+    vmovss  [rcx + 32768], xmm4
+    vmovss  [rcx + 40960], xmm5
+    vmovss  [rcx + 49152], xmm6
+    vmovss  [rcx + 57344], xmm7
+    add     r13d, 8
+    cmp     r13d, [rsp + 8]
+    jb      .g2l
+    jmp     .g2_rowdone
+.g2_4:
     cmp     ebp, 4
     jbe     .g2n
     mov     ebp, 4
 .g2n:
-    mov     r12d, [rsp + 4]
-    add     r12d, r13d
     ; hq, hd and hsum pointers of the 4 lanes (repeat the last valid one)
     xor     ecx, ecx
     mov     r8, r12
@@ -1235,6 +1343,7 @@ cb_work:
     add     r13d, 4
     cmp     r13d, [rsp + 8]
     jb      .g2l
+.g2_rowdone:
     add     r14, DN_ROW
     inc     dword [rsp + 12]
     cmp     dword [rsp + 12], 128
@@ -1244,7 +1353,7 @@ cb_work:
     lea     rdi, [cb_bar + 128]
     call    cb_sync
 %ifdef CBPROF
-    cmp     dword [rsp + 112], 0
+    cmp     dword [rsp + 208], 0
     jne     .np2
     rdtsc
     shl     rdx, 32
@@ -1255,7 +1364,7 @@ cb_work:
     mov     [cb_t], rcx
 .np2:
 %endif
-    ; ---- phase 4: out_t = sum_k wts * Y[q(t, k)]
+    ; ---- phase 4: out_t = sum_k wts * cb_Y -> pf_hy (single WC write, 32-byte aligned)
 .p4:
     mov     eax, 1
     lock xadd [cb_next + 192], eax
@@ -1271,27 +1380,34 @@ cb_work:
     add     r8, rax
     lea     r9, [cb_w]
     add     r9, rax
+    lea     r10, [cb_Y]
+%assign k 0
+%rep 8
+    mov     eax, [r8 + 4 * k]
+    shl     rax, 13
+    add     rax, r10
+    mov     [rsp + 16 + 8 * k], rax
+%assign k k + 1
+%endrep
     xor     ecx, ecx
 .sl:
     vxorps  ymm0, ymm0, ymm0
 %assign k 0
 %rep 8
-    mov     eax, [r8 + 4 * k]
-    shl     rax, 13
-    lea     rdx, [cb_Y]
-    add     rax, rdx
+    mov     rax, [rsp + 16 + 8 * k]
     vbroadcastss ymm1, [r9 + 4 * k]
     vfmadd231ps ymm0, ymm1, [rax + rcx]
 %assign k k + 1
 %endrep
-    vmovups [rdi + rcx], ymm0
+    vmovntps [rdi + rcx], ymm0
     add     ecx, 32
     cmp     ecx, 8192
     jb      .sl
     jmp     .p4
 .p4d:
+    sfence
 %ifdef CBPROF
-    cmp     dword [rsp + 112], 0
+    cmp     dword [rsp + 208], 0
     jne     .np3
     rdtsc
     shl     rdx, 32
@@ -1303,7 +1419,7 @@ cb_work:
 .np3:
 %endif
     vzeroupper
-    add     rsp, 120
+    add     rsp, 8456
     pop     r15
     pop     r14
     pop     r13
