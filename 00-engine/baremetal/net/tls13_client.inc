@@ -1881,7 +1881,54 @@ tls13_build_fin_crypto:
     ret
 
 ; ----------------------------------------------------------------------------
-; tls13_get_secrets(rdi=ctx, rsi=out_ptr) 
+; ----------------------------------------------------------------------------
+; tls13_reset_for_retry(rdi=ctx)
+; Full TLS state reset for a QUIC Retry: transcript, secrets, keys, state. After a
+; Retry, the TLS handshake restarts: the transcript must contain only the
+; new ClientHello. Clears transcript, handshake secrets, keys, and the
+; message buffer. The client random, key pair, SNI, ALPN, and pin survive.
+; ----------------------------------------------------------------------------
+tls13_reset_for_retry:
+    push rbx
+    mov rbx,rdi
+    ; Reset the running SHA-256 state (th_ctx) to the initial values
+    mov dword [rbx+TLS13_CTX.th_ctx+0],0x6a09e667
+    mov dword [rbx+TLS13_CTX.th_ctx+4],0xbb67ae85
+    mov dword [rbx+TLS13_CTX.th_ctx+8],0x3c6ef372
+    mov dword [rbx+TLS13_CTX.th_ctx+12],0xa54ff53a
+    mov dword [rbx+TLS13_CTX.th_ctx+16],0x510e527f
+    mov dword [rbx+TLS13_CTX.th_ctx+20],0x9b05688c
+    mov dword [rbx+TLS13_CTX.th_ctx+24],0x1f83d9ab
+    mov dword [rbx+TLS13_CTX.th_ctx+28],0x5be0cd19
+    ; Clear th_tail (64 bytes), th_tail_len, th_total
+    lea rdi,[rbx+TLS13_CTX.th_tail]
+    xor eax,eax
+    mov ecx,8
+    rep stosq
+    mov qword [rbx+TLS13_CTX.th_tail_len],0
+    mov qword [rbx+TLS13_CTX.th_total],0
+    ; Clear handshake secrets and derived keys (NOT sni/alpn/pin!)
+    ; Clear from sec_c_hs to pin (exclusive) — preserves pin, spki_seen,
+    ; sni, sni_len, alpn, alpn_len
+    lea rdi,[rbx+TLS13_CTX.sec_c_hs]
+    xor eax,eax
+    mov ecx,(TLS13_CTX.pin - TLS13_CTX.sec_c_hs)/8
+    rep stosq
+    ; Clear the message reassembly buffer
+    mov qword [rbx+TLS13_CTX.msg_have],0
+    mov qword [rbx+TLS13_CTX.last_plain],0
+    ; Reset counters
+    mov qword [rbx+TLS13_CTX.seq_c],0
+    mov qword [rbx+TLS13_CTX.seq_s],0
+    mov dword [rbx+TLS13_CTX.write_ap],0
+    mov dword [rbx+TLS13_CTX.read_ap],0
+    ; Reset the state: the handshake restarts with the new CH
+    mov dword [rbx+TLS13_CTX.state],TLS13_S_INIT
+    mov dword [rbx+TLS13_CTX.err],0
+    pop rbx
+    ret
+
+; tls13_get_secrets(rdi=ctx, rsi=out_ptr); tls13_get_secrets(rdi=ctx, rsi=out_ptr) 
 ;   Copy the current traffic secrets for QUIC key derivation.
 ;   out layout (128 bytes): c_hs(32) s_hs(32) c_ap(32) s_ap(32)
 ; ----------------------------------------------------------------------------

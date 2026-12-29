@@ -774,38 +774,50 @@ quic_process_packet:
     mov dword [rbx+QUIC_CTX.state],QUIC_S_HS_STARTED
     jmp .next_packet
 .retry:
-    ; ---- Retry packet ----
+    ; ---- Retry packet (RFC 9000 §17.2.5) ----
+    ; Format: [hdr(1)][version(4)][DCID_len(1)][DCID][SCID_len(1)][SCID]
+    ;         [retry_token(...)][integrity_tag(16B)]
+    ; No Length field. DCID = our original DCID (echoed back).
+    ; SCID = the server's new connection ID (becomes our DCID).
+    ; Token = everything after SCID minus the 16B integrity tag.
     ; SCID length
     movzx eax,byte [r14+6+r15]
-    ; position after SCID
+    ; token start = after SCID
     lea rdx,[r14+7]
     add rdx,r15
     add rdx,rax
-    ; ODCID length (1 byte)
-    movzx ecx,byte [rdx]
-    inc rdx
-    add rdx,rcx                    ; skip ODCID
-    ; token = everything from rdx to the end of this packet
-    mov rax,rdx
-    sub rax,r14
-    mov rcx,[rsp+40]
-    sub rcx,[rsp+32]
-    sub rcx,rax                    ; token_len
-    cmp rcx,512
-    ja .next_packet
+    ; token end = datagram end - 16 (integrity tag)
+    lea rcx,[r12+r13]
+    sub rcx,16
+    ; token_len = token_end - token_start
+    mov rax,rcx
+    sub rax,rdx
+    jle .next_packet               ; invalid token length
+    ; Save the token
+    mov [rsp+48],rax               ; save token_len (rep clobbers rcx)
     lea rdi,[rbx+QUIC_CTX.retry_token]
     mov rsi,rdx
+    mov rcx,rax
     rep movsb
-    mov [rbx+QUIC_CTX.retry_token_len],rcx
+    mov rax,[rsp+48]
+    mov [rbx+QUIC_CTX.retry_token_len],rax
     ; Update our DCID to the server's SCID from the Retry
-    movzx ecx,byte [r14+6+r15]
+    movzx ecx,byte [r14+6+r15]     ; SCID length
     cmp ecx,20
     ja .next_packet
+    mov eax,ecx                    ; save the length (rep clobbers rcx!)
     lea rdi,[rbx+QUIC_CTX.dcid]
     lea rsi,[r14+7]
     add rsi,r15
     rep movsb
-    mov [rbx+QUIC_CTX.dcid_len],cl
+    mov [rbx+QUIC_CTX.dcid_len],al
+    ; RFC 9000 §17.2.2: reset the Initial packet number space
+    mov dword [rbx+QUIC_CTX.init_pn_tx],0
+    mov dword [rbx+QUIC_CTX.init_pn_rx_max],0
+    ; RFC 9001 §4.1.2: the TLS handshake restarts — reset the transcript
+    ; so the new ClientHello is the only message in it
+    mov rdi,[rbx+QUIC_CTX.tls_ptr]
+    call tls13_reset_for_retry
     mov qword [rsp+0],2            ; result: retry
     jmp .done
 .version_neg:
@@ -1745,13 +1757,16 @@ quic_build_initial:
     mov byte [r15+3],0x00
     mov byte [r15+4],0x01          ; version 1 (BE)
     ; RFC 9000 §17.2: separate 8-bit DCID_len and SCID_len bytes (NOT nibbles)
-    mov byte [r15+5],8             ; DCID length = 8
-    ; DCID (8 bytes)
+    ; DCID length — use the CURRENT DCID (may be updated by a Retry).
+    ; Keys are still derived from orig_dcid (set in quic_init, unchanged).
+    movzx eax,byte [rbx+QUIC_CTX.dcid_len]
+    mov byte [r15+5],al            ; DCID length
+    ; DCID (from ctx.dcid — updated by Retry)
     mov rdi,r15
     add rdi,6
     mov rsi,rbx
-    add rsi,QUIC_CTX.orig_dcid
-    mov ecx,8
+    add rsi,QUIC_CTX.dcid
+    mov ecx,eax
     rep movsb
     mov r15,rdi
     mov byte [r15],8               ; SCID length = 8
@@ -1763,9 +1778,28 @@ quic_build_initial:
     mov ecx,8
     rep movsb
     mov r15,rdi
-    ; Token length (varint, 0 = no token)
-    mov byte [r15],0
+    ; Token length (varint) + token data (if retry token present)
+    mov rax,[rbx+QUIC_CTX.retry_token_len]
+    test rax,rax
+    jz .no_token
+    ; Encode the token length as a varint
+    mov rdi,r15
+    mov rsi,rax
+    call quic_varint_enc
+    add r15,rax
+    ; Copy the retry token
+    mov rdi,r15
+    mov rsi,rbx
+    add rsi,QUIC_CTX.retry_token
+    mov rcx,[rbx+QUIC_CTX.retry_token_len]
+    mov r13,rcx                    ; save len (rep clobbers rcx)
+    rep movsb
+    add r15,r13
+    jmp .token_done
+.no_token:
+    mov byte [r15],0               ; varint = 0 (no token)
     inc r15
+.token_done:
     ; ---- Build the plaintext payload (frames) ----
     ; Payload = CRYPTO frame (offset=0, data=CH message) + PADDING to 1200B
     ; CRYPTO frame: type(1=0x06) + offset(varint) + length(varint) + data
@@ -1803,17 +1837,22 @@ quic_build_initial:
     ; Header size: 1 + 4 + 1 + 8 + 8 + 1 + varint_len(length) + 1 (PN) = ~25
     ; Payload length (for the Length field) = frames + 16 (tag)
     ; The Length varint encodes: pn_len + payload_plaintext_len + 16
-    ; So we pad the frames to: 1200 - header_fixed - 16 - pn_len
-    ; header_fixed = 1 + 4 + 1 + 8 + 8 + 1 = 23 bytes (before Length)
-    ; Length varint: payload_len needs to be ≤ 16383 (2-byte varint)
-    ; Target total: 1200 → payload_target = 1200 - 23 - 2 (length varint) = 1175
-    ; Minus PN(1) + tag(16) = 1158 for the plaintext frames
-    ; We have: r14 - crypto_rx_init bytes of frames so far
-    ; Pad to 1158 total
+    ; Dynamic padding: pad so the TOTAL packet = 1200B.
+    ; The header size varies with DCID length and retry token size.
+    ; At this point, r15 = output position after the token (before Length).
+    ; Header bytes = r15 - out. Add 2 for the Length varint (max 2 bytes
+    ; for values < 16384), 1 for PN, 16 for tag.
+    ; plaintext_target = 1200 - (r15-out) - 2 - 1 - 16
+    mov rax,r15
+    sub rax,r12                    ; header bytes (out to r15)
+    mov rcx,1200
+    sub rcx,rax                    ; 1200 - header
+    sub rcx,19                     ; - Length varint(2) - PN(1) - tag(16)
+    jle .no_pad                    ; header too big (shouldn't happen)
+    ; rcx = plaintext target
     mov rax,r14
     sub rax,rbx
     sub rax,QUIC_CTX.crypto_rx_init     ; current frame bytes
-    mov rcx,1158
     sub rcx,rax                    ; bytes of padding needed
     jbe .no_pad
     mov al,QUIC_FR_PADDING
