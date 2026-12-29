@@ -601,7 +601,111 @@ quic_process_frames:
     ret
 
 ; ---------------------------------------------------------------------------
-; quic_process_packet(rdi=ctx, rsi=packet, rdx=len)
+; ---------------------------------------------------------------------------
+; quic_rekey_initial(rdi=ctx)
+; Re-derive Initial packet protection keys from the CURRENT DCID (ctx.dcid).
+; Called after a Retry: the Cloudflare edge derives Initial keys from the
+; NEW DCID (the Retry's SCID), not the original DCID.
+; ---------------------------------------------------------------------------
+quic_rekey_initial:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp,256
+    mov rbx,rdi                    ; quic ctx
+    ; derive Initial keys from the CURRENT DCID
+    ; initial_secret = HKDF-Extract(salt, dcid)
+    lea rdi,[rsp+0]                ; initial_secret out (32 bytes)
+    lea rsi,[quic_salt]            ; salt (20 bytes)
+    mov edx,20                     ; salt length
+    lea rcx,[rbx+QUIC_CTX.dcid]
+    movzx r8d,byte [rbx+QUIC_CTX.dcid_len]
+    call hkdf_extract
+    ; client_in = Expand-Label(initial_secret, "client in", "", 32)
+    lea rdi,[rsp+0]
+    lea rsi,[quic_l_client_in]
+    lea rdx,[quic_empty]
+    xor ecx,ecx
+    lea r8,[rsp+32]
+    call tls_expand_label
+    ; server_in = Expand-Label(initial_secret, "server in", "", 32)
+    lea rdi,[rsp+0]
+    lea rsi,[quic_l_server_in]
+    lea rdx,[quic_empty]
+    xor ecx,ecx
+    lea r8,[rsp+64]
+    call tls_expand_label
+    ; derive packet protection keys
+    lea rdi,[rsp+32]               ; client_in
+    lea rsi,[rbx+QUIC_CTX.init_tx_keys]
+    call quic_derive_keys
+    lea rdi,[rsp+64]               ; server_in
+    lea rsi,[rbx+QUIC_CTX.init_rx_keys]
+    call quic_derive_keys
+    add rsp,256
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ---------------------------------------------------------------------------
+; quic_fresh_keypair(rdi=tls_ctx, rsi=entropy, rdx=len)
+; Regenerate the X25519 key pair by XORing the private key with entropy.
+; Ensures a fresh key share in the retry ClientHello (servers reject
+; a CH with the same key share after a Retry).
+; ---------------------------------------------------------------------------
+quic_fresh_keypair:
+    push rbx
+    push r12
+    push r13
+    sub rsp,32
+    mov rbx,rdi                    ; tls ctx
+    mov r12,rsi                    ; entropy
+    mov r13,rdx                    ; entropy len (max 32)
+    ; new_priv = old_priv XOR entropy[0..31]
+    xor ecx,ecx
+.xor_loop:
+    cmp ecx,32
+    jae .xor_done
+    mov al,[rbx+TLS13_CTX.cli_priv+rcx]
+    cmp rcx,r13
+    jae .skip_xor
+    xor al,[r12+rcx]
+.skip_xor:
+    mov [rbx+TLS13_CTX.cli_priv+rcx],al
+    inc ecx
+    jmp .xor_loop
+.xor_done:
+    ; Clamp the private key (X25519 clamping)
+    mov al,[rbx+TLS13_CTX.cli_priv+0]
+    and al,248
+    mov [rbx+TLS13_CTX.cli_priv+0],al
+    mov al,[rbx+TLS13_CTX.cli_priv+31]
+    and al,127
+    or al,64
+    mov [rbx+TLS13_CTX.cli_priv+31],al
+    ; Compute the public key: cli_pub = X25519_base(cli_priv)
+    lea rdi,[rbx+TLS13_CTX.cli_pub]
+    lea rsi,[rbx+TLS13_CTX.cli_priv]
+    call x25519_base
+    test eax,eax
+    jz .fail
+    mov eax,1
+    jmp .out
+.fail:
+    xor eax,eax
+.out:
+    add rsp,32
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; quic_process_packet(rdi=ctx, rsi=packet, rdx=len); quic_process_packet(rdi=ctx, rsi=packet, rdx=len); quic_process_packet(rdi=ctx, rsi=packet, rdx=len)
 ;   -> eax: 0 error / 1 ok / 2 retry received / 3 handshake complete
 ; Process one received QUIC datagram (which may contain coalesced packets).
 ; Handles Initial, Handshake, Retry, and 1-RTT (short header).
@@ -774,22 +878,31 @@ quic_process_packet:
     mov dword [rbx+QUIC_CTX.state],QUIC_S_HS_STARTED
     jmp .next_packet
 .retry:
-    ; ---- Retry packet (RFC 9000 §17.2.5) ----
-    ; Format: [hdr(1)][version(4)][DCID_len(1)][DCID][SCID_len(1)][SCID]
-    ;         [retry_token(...)][integrity_tag(16B)]
-    ; No Length field. DCID = our original DCID (echoed back).
-    ; SCID = the server's new connection ID (becomes our DCID).
-    ; Token = everything after SCID minus the 16B integrity tag.
-    ; SCID length
-    movzx eax,byte [r14+6+r15]
-    ; token start = after SCID
+    ; ---- Retry packet (Cloudflare edge: standard long header format) ----
+    ; Cloudflare uses the standard long header: [DCID_len][DCID][SCID_len][SCID][token][tag]
+    ; (matches aioquic's pull_quic_header parsing)
+    ; The DCID is a server value (not our orig_dcid), the SCID is the new DCID.
+    ; r14 = packet start, r15 = DCID length (from byte 5)
+    ; SCID length at byte 6+r15
+    movzx eax,byte [r14+6+r15]     ; SCID length
+    cmp eax,20
+    ja .next_packet
+    ; SCID = bytes 7+r15 .. 6+r15+scid_len → new DCID
+    lea rsi,[r14+7]
+    add rsi,r15
+    ; Save SCID → ctx.dcid (rax = scid_len, preserved by rep movsb)
+    mov ecx,eax                    ; count for rep
+    lea rdi,[rbx+QUIC_CTX.dcid]
+    rep movsb
+    mov [rbx+QUIC_CTX.dcid_len],al ; al = SCID length (rax preserved)
+    ; Token start = after SCID
     lea rdx,[r14+7]
     add rdx,r15
-    add rdx,rax
-    ; token end = datagram end - 16 (integrity tag)
+    add rdx,rax                    ; skip DCID + SCID
+    ; Token end = datagram end - 16 (integrity tag)
     lea rcx,[r12+r13]
     sub rcx,16
-    ; token_len = token_end - token_start
+    ; Token_len = token_end - token_start
     mov rax,rcx
     sub rax,rdx
     jle .next_packet               ; invalid token length
@@ -801,23 +914,22 @@ quic_process_packet:
     rep movsb
     mov rax,[rsp+48]
     mov [rbx+QUIC_CTX.retry_token_len],rax
-    ; Update our DCID to the server's SCID from the Retry
-    movzx ecx,byte [r14+6+r15]     ; SCID length
-    cmp ecx,20
-    ja .next_packet
-    mov eax,ecx                    ; save the length (rep clobbers rcx!)
-    lea rdi,[rbx+QUIC_CTX.dcid]
-    lea rsi,[r14+7]
-    add rsi,r15
-    rep movsb
-    mov [rbx+QUIC_CTX.dcid_len],al
     ; RFC 9000 §17.2.2: reset the Initial packet number space
     mov dword [rbx+QUIC_CTX.init_pn_tx],0
     mov dword [rbx+QUIC_CTX.init_pn_rx_max],0
     ; RFC 9001 §4.1.2: the TLS handshake restarts — reset the transcript
-    ; so the new ClientHello is the only message in it
     mov rdi,[rbx+QUIC_CTX.tls_ptr]
     call tls13_reset_for_retry
+    ; Regenerate the client key pair for a FRESH key share in the new CH.
+    ; The server rejects a retry CH with the same key share (handshake_failure).
+    ; XOR the private key with the first 32 bytes of the retry token.
+    mov rdi,[rbx+QUIC_CTX.tls_ptr]
+    lea rsi,[rbx+QUIC_CTX.retry_token]
+    mov rdx,32
+    call quic_fresh_keypair
+    ; Re-derive Initial keys from the NEW DCID (Cloudflare convention)
+    mov rdi,rbx
+    call quic_rekey_initial
     mov qword [rsp+0],2            ; result: retry
     jmp .done
 .version_neg:
