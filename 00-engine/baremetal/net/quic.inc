@@ -1684,10 +1684,16 @@ quic_build_initial:
     sub r14,r13
 .no_sid:
     ; Step 2: Find the extensions block and append the transport params
-    ; Body: ver(2) + random(32) + sid_len(1) + sid(0) + ciph_len(2) +
-    ;        ciphers(2) + comp(1+1) = 41 bytes after the 9-byte record+hs headers
+    ; Compute the extensions offset DYNAMICALLY from the CH structure:
+    ; [record(5)][hs(4)][ver(2)][random(32)][sid_len(1)][sid(N)][cs_len(2)][cs(M)][comp(1+1)][ext_len(2)]
+    ; After sid removal (N=0): ext_len at offset 48+M where M = cs data bytes
     lea r15,[rbx+QUIC_CTX.crypto_tx]
-    add r15,9+41                   ; &ext_len (with empty session_id)
+    movzx eax,byte [r15+44]       ; cs_len high byte
+    shl eax,8
+    movzx ecx,byte [r15+45]       ; cs_len low byte
+    or eax,ecx                    ; cs_len (cipher suite data bytes)
+    lea r15,[r15+48]
+    add r15,rax                   ; &ext_len (dynamic)
     movzx eax,word [r15]
     rol ax,8                       ; BE read
     mov [rsp+0],ax                 ; old ext_len
