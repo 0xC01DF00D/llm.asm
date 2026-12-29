@@ -658,6 +658,8 @@ manifest:
 %ifndef GPU_TARGET_POLARIS
 %include "load/sha256_data.inc"
 %include "net/crypto_aesgcm_data.inc"
+%include "net/crypto_p384_data.inc"
+%include "net/crypto_p384.inc"
 %include "net/crypto_x25519_data.inc"
 %ifdef GPU_TENSOR_UNLOCK
 %include "drivers/nvidia_ga10x/ga10x_unlock_payload.inc"

@@ -39,7 +39,7 @@ USB_OUT ?= build/llm-asm-$(TARGET)-usb.img
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 NVPROBE := build/nvprobe
 
-.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit test-unlock test-crypto test-tls13
+.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit test-unlock test-crypto test-p384 test-tls13
 
 NET_DEPS := $(wildcard hal/*.inc drivers/net_*/*.inc drivers/usb_xhci/*.inc net/*.inc)
 
@@ -156,6 +156,12 @@ test-crypto: tests/test_crypto.py
 # TLS13_TEST_HOST=).
 test-tls13: tests/test_tls13.py
 	python3 tests/test_tls13.py
+
+# NIST P-384 (secp384r1) ECDH differential tests (Unicorn x86-64 VM).
+# Required for the Cloudflare tunnel edge (argotunnel), whose HelloRetryRequest
+# selects secp384r1; x25519 is refused there.
+test-p384: tests/test_p384.py
+	python3 tests/test_p384.py
 
 $(NVPROBE)/optical/esp.img: $(NVPROBE)/BOOTX64.EFI
 	rm -f $@

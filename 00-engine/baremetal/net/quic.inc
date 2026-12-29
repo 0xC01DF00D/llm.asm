@@ -119,6 +119,7 @@ struc QUIC_OPTS
     .alpn_len: resq 1
     .spki_pin: resq 1    ; 32-byte SPKI SHA-256 pin or 0
     .tls_ctx:  resq 1    ; pointer to a zeroed TLS13_CTX (>= TLS13_CTX_SIZE)
+    .group:    resq 1    ; key share group: 0=x25519 (default), 1=secp384r1
 endstruc
 
 struc QUIC_KEYS
@@ -534,6 +535,13 @@ quic_process_frames:
     xor eax,eax
     jmp .out
 .tls_done:
+    ; TLS handshake complete: derive the 1-RTT (application) keys.
+    mov rdi,rbx
+    call quic_derive_app_keys
+    test eax,eax
+    jz .tls_done_noapp
+    mov dword [rbx+QUIC_CTX.state],QUIC_S_ESTABLISHED
+.tls_done_noapp:
     mov qword [rsp+48],2
     jmp .loop
 .crypto_skip:
@@ -662,25 +670,39 @@ quic_fresh_keypair:
     push rbx
     push r12
     push r13
+    push r14
     sub rsp,32
     mov rbx,rdi                    ; tls ctx
-    mov r12,rsi                    ; entropy
-    mov r13,rdx                    ; entropy len (max 32)
-    ; new_priv = old_priv XOR entropy[0..31]
-    xor ecx,ecx
+    mov r12,rsi                    ; entropy (retry token)
+    mov r13,rdx                    ; entropy length
+    ; Update 32 bytes (x25519) or 48 bytes (P-384) of the private key,
+    ; cycling through the entropy bytes.
+    mov r8d,32
+    cmp qword [rbx+TLS13_CTX.group],0
+    je .nbytes_ok
+    mov r8d,48
+.nbytes_ok:
+    xor ecx,ecx                    ; priv index
+    xor edx,edx                    ; entropy index
 .xor_loop:
-    cmp ecx,32
+    cmp rcx,r8
     jae .xor_done
     mov al,[rbx+TLS13_CTX.cli_priv+rcx]
-    cmp rcx,r13
-    jae .skip_xor
-    xor al,[r12+rcx]
+    test r13,r13
+    jz .skip_xor
+    xor al,[r12+rdx]
+    inc edx
+    cmp rdx,r13
+    jb .skip_xor
+    xor edx,edx
 .skip_xor:
     mov [rbx+TLS13_CTX.cli_priv+rcx],al
-    inc ecx
+    inc rcx
     jmp .xor_loop
 .xor_done:
-    ; Clamp the private key (X25519 clamping)
+    cmp qword [rbx+TLS13_CTX.group],0
+    jne .p384_rekey
+    ; X25519 clamping
     mov al,[rbx+TLS13_CTX.cli_priv+0]
     and al,248
     mov [rbx+TLS13_CTX.cli_priv+0],al
@@ -688,10 +710,18 @@ quic_fresh_keypair:
     and al,127
     or al,64
     mov [rbx+TLS13_CTX.cli_priv+31],al
-    ; Compute the public key: cli_pub = X25519_base(cli_priv)
     lea rdi,[rbx+TLS13_CTX.cli_pub]
     lea rsi,[rbx+TLS13_CTX.cli_priv]
     call x25519_base
+    jmp .check
+.p384_rekey:
+    and byte [rbx+TLS13_CTX.cli_priv],0x7f
+    lea rdi,[rbx+TLS13_CTX.cli_priv]
+    lea rsi,[rbx+TLS13_CTX.cli_pub+1]
+    call p384_keygen
+    mov byte [rbx+TLS13_CTX.cli_pub],0x04
+    mov eax,1
+.check:
     test eax,eax
     jz .fail
     mov eax,1
@@ -700,6 +730,7 @@ quic_fresh_keypair:
     xor eax,eax
 .out:
     add rsp,32
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -819,7 +850,11 @@ quic_process_packet:
     jmp .decrypt
 .short_header:
     ; ---- 1-RTT: short header ----
-    mov qword [rsp+8],1            ; pn_offset = 1 (after first byte)
+    ; Short-header format: first byte, then the (implicit-length) Destination
+    ; Connection ID = our SCID (the server addresses us by it), then the PN.
+    movzx eax,byte [rbx+QUIC_CTX.scid_len]
+    inc eax
+    mov [rsp+8],rax                ; pn_offset = 1 + scid_len
     mov rax,[rsp+32]
     add rax,rcx                    ; packet end = start + remaining
     mov [rsp+40],rax
@@ -831,6 +866,24 @@ quic_process_packet:
     jz .next_packet
     jmp .decrypt
 .decrypt:
+    ; ---- Adopt the server's SCID as our DCID (long-header packets) ----
+    ; RFC 9000 §7.2: the client uses the server's Source Connection ID.
+    ; The edge changes its SCID after the Retry, so track it here.
+    test byte [r14],0x80
+    jz .no_dcid_update
+    movzx ecx,byte [r14+5]         ; DCID length in the server's header
+    movzx eax,byte [r14+6+rcx]     ; SCID length
+    cmp eax,20
+    ja .no_dcid_update
+    test eax,eax
+    jz .no_dcid_update
+    lea rsi,[r14+7]
+    add rsi,rcx
+    lea rdi,[rbx+QUIC_CTX.dcid]
+    mov ecx,eax
+    rep movsb
+    mov [rbx+QUIC_CTX.dcid_len],al
+.no_dcid_update:
     ; ---- Decrypt this packet ----
     ; The effective packet length = packet_end - packet_start
     mov rdx,[rsp+40]
@@ -925,7 +978,7 @@ quic_process_packet:
     ; XOR the private key with the first 32 bytes of the retry token.
     mov rdi,[rbx+QUIC_CTX.tls_ptr]
     lea rsi,[rbx+QUIC_CTX.retry_token]
-    mov rdx,32
+    mov rdx,[rbx+QUIC_CTX.retry_token_len]
     call quic_fresh_keypair
     ; Re-derive Initial keys from the NEW DCID (Cloudflare convention)
     mov rdi,rbx
@@ -1029,6 +1082,7 @@ quic_build_handshake:
     add rsi,QUIC_CTX.crypto_tx
     mov rcx,[rbx+QUIC_CTX.crypto_tx_len]
     rep movsb
+    mov r14,rdi                    ; r14 = end of the frame (rdi advanced)
     ; ---- Compute plaintext length ----
     mov rax,r14
     sub rax,rbx
@@ -1403,6 +1457,8 @@ quic_init:
     mov [rsp+168],rax
     mov rax,[r12+QUIC_OPTS.spki_pin]
     mov [rsp+176],rax
+    mov rax,[r12+QUIC_OPTS.group]
+    mov [rsp+184],rax
     call tls13_init
     test eax,eax
     jz .fail
@@ -1739,18 +1795,10 @@ quic_build_initial:
     ; Let me just use explicit byte stores
     mov byte [r14],0x00
     mov byte [r14+1],0x39
-    ; Compute the transport params size FIRST (before writing ext_len)
-    ; 45 base + 2 + dcid_len if retry, or 45 if no retry
-    mov rax,[rbx+QUIC_CTX.retry_token_len]
-    test rax,rax
-    jz .tp_no_retry
-    mov eax,45
-    add eax,2
-    movzx ecx,byte [rbx+QUIC_CTX.dcid_len]
-    add eax,ecx
-    mov [rsp+56],rax
-    jmp .tp_size_done
-.tp_no_retry:
+    ; Compute the transport params size FIRST (before writing ext_len).
+    ; Always 45 bytes: the Cloudflare quic-go fork rejects a client-sent
+    ; retry_source_connection_id ("client sent a retry_source_connection_id"),
+    ; so we never emit parameter 0x10.
     mov eax,45
     mov [rsp+56],rax
 .tp_size_done:
@@ -1825,11 +1873,9 @@ quic_build_initial:
     mov [rdi+43],al
     mov al,[rbx+QUIC_CTX.scid+7]
     mov [rdi+44],al
-    ; Conditionally add retry_source_connection_id (0x10) = DCID
-    ; (RFC 9000 §7.4.1: the client MUST include this after a Retry)
-    mov rax,[rbx+QUIC_CTX.retry_token_len]
-    test rax,rax
-    jz .no_retry_scid
+    ; retry_source_connection_id (0x10) is NOT emitted: the Cloudflare
+    ; quic-go fork rejects it from clients (sentBy == PerspectiveClient).
+    jmp .no_retry_scid
     ; Write param 0x10: [10][dcid_len][dcid]
     movzx eax,byte [rbx+QUIC_CTX.dcid_len]
     mov byte [rdi+45],0x10        ; param ID
@@ -1910,6 +1956,13 @@ quic_build_initial:
     ; Length = rax (just computed)
     ; This is the CRYPTO stream data for the Initial packet
     mov [rsp+8],rax                ; CH message length
+    ; The CH was patched after tls13_build_client_hello hashed it (session id
+    ; removed, transport params extension appended). Rebuild the transcript
+    ; from the FINAL CH message so the handshake hash matches what the server sees.
+    mov rdi,[rbx+QUIC_CTX.tls_ptr]
+    lea rsi,[rbx+QUIC_CTX.crypto_tx+5]
+    mov rdx,rax
+    call tls13_reset_transcript
     ; ---- Build the Initial packet ----
     ; Long header: type=Initial, version=v1
     ; byte 0: 0xC0 | pn_len_bits (pn_len=1 → 0xC0)

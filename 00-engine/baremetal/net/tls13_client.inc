@@ -85,6 +85,7 @@ TLS13_HS_CERTVERIFY equ 0x0f
 TLS13_HS_FIN        equ 0x14
 TLS13_CIPHER_AES128 equ 0x1301
 TLS13_GROUP_X25519  equ 0x001d
+TLS13_GROUP_P384    equ 0x0018
 
 ; error codes (ctx.err)
 TLS13_E_PARAM   equ 1
@@ -111,15 +112,17 @@ struc TLS13_OPTS
     .alpn:    resq 1               ; ALPN protocol bytes or 0
     .alpn_len:resq 1
     .spki_pin:resq 1               ; 32-byte expected SPKI SHA-256 or 0
+    .group:   resq 1               ; key share group: 0=x25519 (default), 1=secp384r1
 endstruc
 
 struc TLS13_CTX
     .state:        resd 1
     .err:          resd 1
     .random:       resb 32
-    .cli_priv:     resb 32
-    .cli_pub:      resb 32
-    .srv_pub:      resb 32
+    .cli_priv:     resb 48         ; x25519 uses first 32; P-384 uses 48
+    .cli_pub:      resb 97         ; x25519 32B; P-384 uncompressed 0x04||x||y
+    .srv_pub:      resb 97         ; peer public key (32 or 97 bytes)
+    .group:        resq 1          ; 0 = x25519, 1 = secp384r1
     .th_ctx:       resb 32         ; running SHA-256 state
     .th_tail:      resb 64
     .th_tail_len:  resq 1
@@ -152,7 +155,7 @@ struc TLS13_CTX
     .msg_have:     resq 1
     .last_plain:   resq 1
 endstruc
-TLS13_CTX_SIZE equ 32+32+32+32+32+32+32+32+32+64+8+8+32*6+16*4+12*4+8+8+4+4+8+32+8+8+8+8+TLS13_MSG_CAP+8+8+8+8
+TLS13_CTX_SIZE equ 4+4+32+48+97+97+8+32+64+8+8+32*6+16*4+12*4+8+8+4+4+8+32+8+8+8+8+TLS13_MSG_CAP+8+8
 
 ; Offsets table for tests/tooling (dword offsets, 0-terminated).
 align 4, db 0
@@ -187,6 +190,12 @@ tls13_init:
     mov rsi,[r12+TLS13_OPTS.random]
     mov ecx,32
     rep movsb
+    ; key share group: 0 = x25519 (default), 1 = secp384r1
+    mov rax,[r12+TLS13_OPTS.group]
+    mov [rbx+TLS13_CTX.group],rax
+    test rax,rax
+    jnz .init_p384
+    ; ---- x25519 ----
     lea rdi,[rbx+TLS13_CTX.cli_priv]
     mov rsi,[r12+TLS13_OPTS.privkey]
     mov ecx,32
@@ -194,6 +203,24 @@ tls13_init:
     lea rdi,[rbx+TLS13_CTX.cli_pub]
     lea rsi,[rbx+TLS13_CTX.cli_priv]
     call x25519_base
+    jmp .init_keys_done
+.init_p384:
+    ; private key = privkey[0..31] || random[0..15] (48 bytes)
+    lea rdi,[rbx+TLS13_CTX.cli_priv]
+    mov rsi,[r12+TLS13_OPTS.privkey]
+    mov ecx,32
+    rep movsb
+    mov rsi,[r12+TLS13_OPTS.random]
+    mov ecx,16
+    rep movsb
+    ; clear the top bit so the scalar is < 2^383 < n
+    and byte [rbx+TLS13_CTX.cli_priv],0x7f
+    ; public point = priv * G, stored as 0x04 || x || y (97 bytes)
+    lea rdi,[rbx+TLS13_CTX.cli_priv]
+    lea rsi,[rbx+TLS13_CTX.cli_pub+1]
+    call p384_keygen
+    mov byte [rbx+TLS13_CTX.cli_pub],0x04
+.init_keys_done:
     ; options
     mov rax,[r12+TLS13_OPTS.sni]
     mov [rbx+TLS13_CTX.sni],rax
@@ -349,19 +376,29 @@ tls_expand_label:
 ; ----------------------------------------------------------------------------
 tls_kdf_traffic:
     push rbx
-    sub rsp,256
+    sub rsp,288
     mov rbx,rdi                    ; ctx
-    ; [rsp+0..31]   shared secret
-    ; [rsp+32..63]  secret (early/handshake/master in stages)
-    ; [rsp+64..95]  scratch derived
+    ; [rsp+0..31]   secret (early/handshake/master in stages)
+    ; [rsp+32..63]  scratch derived
+    ; [rsp+64..95]  scratch derived 2
     ; [rsp+96..127] th1 snapshot
     ; [rsp+128..159] sha256(empty)
     ; [rsp+160..191] sha ctx
     ; [rsp+192..223] zeros32
-    lea rdi,[rsp+0]
+    ; [rsp+224..271] shared secret (32 or 48 bytes)
+    cmp qword [rbx+TLS13_CTX.group],0
+    jne .kdf_p384
+    lea rdi,[rsp+224]
     lea rsi,[rbx+TLS13_CTX.cli_priv]
     lea rdx,[rbx+TLS13_CTX.srv_pub]
     call x25519_shared
+    jmp .kdf_shared_done
+.kdf_p384:
+    lea rdi,[rbx+TLS13_CTX.cli_priv]
+    lea rsi,[rbx+TLS13_CTX.srv_pub]
+    lea rdx,[rsp+224]
+    call p384_ecdh
+.kdf_shared_done:
     ; zeros at 192
     xor eax,eax
     mov [rsp+192],rax
@@ -395,8 +432,12 @@ tls_kdf_traffic:
     lea rdi,[rsp+32]
     lea rsi,[rsp+64]
     mov edx,32
-    lea rcx,[rsp+0]
+    lea rcx,[rsp+224]
     mov r8d,32
+    cmp qword [rbx+TLS13_CTX.group],0
+    je .kdf_ikm_ok
+    mov r8d,48
+.kdf_ikm_ok:
     call hkdf_extract
     ; th1 = snapshot -> [rsp+96]
     mov rdi,rbx
@@ -446,7 +487,7 @@ tls_kdf_traffic:
     ; reset read seq for the handshake keys
     mov qword [rbx+TLS13_CTX.seq_s],0
     mov qword [rbx+TLS13_CTX.seq_c],0
-    add rsp,256
+    add rsp,288
     pop rbx
     ret
 
@@ -631,12 +672,22 @@ tls13_build_client_hello:
     mov byte [r15+5],0x03
     mov byte [r15+6],0x04
     add r15,7
-    ; supported_groups: x25519
+    ; supported_groups: selected group only (x25519 or secp384r1)
+    cmp qword [rbx+TLS13_CTX.group],0
+    jne .sg_p384
     PUT16 [r15],0x000a
     PUT16 [r15+2],4              ; ext data len = 4
     PUT16 [r15+4],2              ; list_len = 2
     PUT16 [r15+6],0x001d         ; x25519
     add r15,8
+    jmp .sg_done
+.sg_p384:
+    PUT16 [r15],0x000a
+    PUT16 [r15+2],4              ; ext data len = 4
+    PUT16 [r15+4],2              ; list_len = 2
+    PUT16 [r15+6],0x0018         ; secp384r1
+    add r15,8
+.sg_done:
     ; psk_key_exchange_modes: psk_dhe_ke (required by some servers)
     PUT16 [r15],0x002d
     PUT16 [r15+2],2              ; ext data len = 2
@@ -658,7 +709,10 @@ tls13_build_client_hello:
     PUT16 [r15+18],0x0807         ; ed25519
     PUT16 [r15+20],0x0806         ; rsa_pss_pss_sha256
     add r15,22
-    ; key_share: x25519 public
+    ; key_share: group-dependent public key
+    cmp qword [rbx+TLS13_CTX.group],0
+    jne .ks_p384
+    ; x25519: entry = group(2) keylen(2) key(32) = 36, list = 2+36 = 38
     PUT16 [r15],0x0033
     PUT16 [r15+2],38            ; ext data len = list(2) + entry(2+2+32)
     PUT16 [r15+4],36            ; client_shares list len = 2+2+32
@@ -670,6 +724,21 @@ tls13_build_client_hello:
     mov ecx,32
     rep movsb
     mov r15,rdi
+    jmp .ks_done
+.ks_p384:
+    ; secp384r1: entry = group(2) keylen(2) key(97) = 101, list = 2+101 = 103
+    PUT16 [r15],0x0033
+    PUT16 [r15+2],103           ; ext data len = list(2) + entry(2+2+97)
+    PUT16 [r15+4],101           ; client_shares list len = 2+2+97
+    PUT16 [r15+6],0x0018
+    PUT16 [r15+8],97
+    add r15,10
+    mov rdi,r15
+    lea rsi,[rbx+TLS13_CTX.cli_pub]
+    mov ecx,97
+    rep movsb
+    mov r15,rdi
+.ks_done:
     ; patch the extension list length (BE)
     mov rax,r15
     sub rax,r14
@@ -1446,7 +1515,10 @@ tls_parse_serverhello:
     ; key_share?
     cmp eax,0x0033
     jne .skip
-    ; server share: group(2) keylen(2) key(32) = 36
+    ; server share: group(2) keylen(2) key(N)
+    ; Accept x25519 (32B) or secp384r1 (97B) matching the configured group.
+    cmp qword [rbx+TLS13_CTX.group],0
+    jne .sh_p384
     cmp ecx,36
     jb .bad
     movzx edx,word [r8]
@@ -1457,11 +1529,28 @@ tls_parse_serverhello:
     xchg dl,dh
     cmp edx,32
     jne .bad
-    ; copy the server public key
     lea rdi,[rbx+TLS13_CTX.srv_pub]
     lea rsi,[r8+4]
     push rcx
     mov ecx,32
+    rep movsb
+    pop rcx
+    jmp .skip
+.sh_p384:
+    cmp ecx,101
+    jb .bad
+    movzx edx,word [r8]
+    xchg dl,dh
+    cmp edx,0x0018
+    jne .bad
+    movzx edx,word [r8+2]
+    xchg dl,dh
+    cmp edx,97
+    jne .bad
+    lea rdi,[rbx+TLS13_CTX.srv_pub]
+    lea rsi,[r8+4]
+    push rcx
+    mov ecx,97
     rep movsb
     pop rcx
 .skip:

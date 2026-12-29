@@ -17,6 +17,8 @@ org 0
 %include "net/crypto_hkdf.inc"
 %include "net/crypto_aesgcm_data.inc"
 %include "net/crypto_aesgcm.inc"
+%include "net/crypto_p384_data.inc"
+%include "net/crypto_p384.inc"
 %include "net/crypto_x25519_data.inc"
 %include "net/crypto_x25519.inc"
 
