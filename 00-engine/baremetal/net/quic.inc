@@ -1733,8 +1733,10 @@ quic_build_initial:
     ; Let me just use explicit byte stores
     mov byte [r14],0x00
     mov byte [r14+1],0x39
-    mov byte [r14+2],0x00          ; ext_len high (45 = 0x2D)
-    mov byte [r14+3],0x2D          ; ext_len low
+    ; ext_len = [rsp+56] (dynamic: 45 or 45+2+dcid_len)
+    mov rax,[rsp+56]
+    mov byte [r14+2],0x00          ; ext_len high
+    mov byte [r14+3],al            ; ext_len low
     lea rdi,[r14+4]
     ; RFC 9000 §18: each param = [varint id][varint len][value bytes]
     ; 1MB = 0x100000 as 4-byte varint = 80 10 00 00
@@ -1802,18 +1804,53 @@ quic_build_initial:
     mov [rdi+43],al
     mov al,[rbx+QUIC_CTX.scid+7]
     mov [rdi+44],al
-    ; Total params = 45 bytes (rdi+0 to rdi+44)
+    ; Conditionally add retry_source_connection_id (0x10) = DCID
+    ; (RFC 9000 §7.4.1: the client MUST include this after a Retry)
+    mov rax,[rbx+QUIC_CTX.retry_token_len]
+    test rax,rax
+    jz .no_retry_scid
+    ; Write param 0x10: [10][dcid_len][dcid]
+    movzx eax,byte [rbx+QUIC_CTX.dcid_len]
+    mov byte [rdi+45],0x10        ; param ID
+    mov byte [rdi+46],al           ; dcid_len (as varint, 1 byte if < 64)
+    ; Copy the DCID
+    mov ecx,eax
+    lea rsi,[rbx+QUIC_CTX.dcid]
+    lea rdx,[rdi+47]
+.rs_copy:
+    test ecx,ecx
+    jz .rs_done
+    mov al,[rsi]
+    mov [rdx],al
+    inc rsi
+    inc rdx
+    dec ecx
+    jmp .rs_copy
+.rs_done:
+    ; Total params = 45 + 2 + dcid_len
+    mov rax,45
+    add rax,2
+    movzx ecx,byte [rbx+QUIC_CTX.dcid_len]
+    add rax,rcx
+    mov [rsp+56],rax               ; save for the ext_len patch
+    jmp .params_done
+.no_retry_scid:
+    mov rax,45
+    mov [rsp+56],rax
+.params_done:
     ; New extensions end = r14 + 4 + 45 = r14 + 49
-    add r14,49
+    mov rax,[rsp+56]
+    add rax,4                      ; +4 for the ext type/len header
+    add r14,rax
     ; Patch ext_len: old + 37
     movzx eax,word [r15]
     rol ax,8
-    add eax,49
+    add eax,[rsp+56]
     mov [r15],ax
     rol word [r15],8               ; BE store
     ; Patch the handshake message length (at crypto_tx+5+1, 3 bytes BE)
-    ; New hs_len = old hs_len + 49
-    mov eax,[rbx+QUIC_CTX.crypto_tx+5+1]  ; read 3 bytes (careful: unaligned 3-byte read)
+    ; New hs_len = old hs_len + param_size + 4 (ext header)
+    mov eax,[rbx+QUIC_CTX.crypto_tx+5+1]  ; read 3 bytes
     ; Let me read it byte by byte
     movzx eax,byte [rbx+QUIC_CTX.crypto_tx+5+1]
     shl eax,16
@@ -1822,7 +1859,8 @@ quic_build_initial:
     or eax,ecx
     movzx ecx,byte [rbx+QUIC_CTX.crypto_tx+5+3]
     or eax,ecx                     ; old hs_len
-    add eax,49
+    add eax,[rsp+56]
+    add eax,4
     ; Write back 3 bytes BE
     mov byte [rbx+QUIC_CTX.crypto_tx+5+1],ah  ; hmm, this is wrong for 3-byte
     ; Let me just compute and write properly
