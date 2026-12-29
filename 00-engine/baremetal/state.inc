@@ -98,6 +98,18 @@ m1_sig_off: resq 1
 wpr_in: resq 8
 wpr_out: resq 8
 m1_hs_params: resb 64
+gpu_unlock_state: resd 1
+resb 3
+gpu_unlock_chip: resd 1
+gpu_unlock_cmd: resd 1
+gpu_unlock_bar0cfg: resd 1
+gpu_unlock_wpr2_lo: resd 1
+gpu_unlock_wpr2_hi: resd 1
+gpu_unlock_cap: resd 1
+sha256_use_ni: resb 1
+resb 7
+reserve_align 16
+sha256_pad: resb 128
 gsp_wpr_pack: resb 200
 gsp_sysinfo_in: resb 128
 gsp_sysinfo_buf: resb 960
@@ -106,6 +118,8 @@ gsp_zero8: resq 8
 gsp_tx_seq: resd 1
 gsp_rpc_seq: resd 1
 gsp_hs_ev: resb 80
+reserve_align 4096
+unlock_payload_buf: resb 65536
 reserve_align 4096
 vbios_buf: resb 1048576
 reserve_align 4096

@@ -376,6 +376,13 @@ ga102_run_fwsec_frts:
 
     mov r14,[gpu_bar0]
 
+.m1_restart:
+    ; M1 runs twice when the tensor-core unlock performs its FLR: the unlock
+    ; transaction hijacks the first BooterLoad launch, then jumps back here
+    ; so the whole FWSEC-FRTS + BooterLoad + GSP_INIT_DONE sequence re-runs
+    ; from the post-FLR cold state with the stock signature. Every M1a/M1b
+    ; step is idempotent (re-reads VBIOS, re-zeroes buffers, rebuilds radix).
+
     ; === M1a: Compute WPR2/FRTS layout & execute FWSEC-FRTS on GSP ===
     mov eax,[r14+NV_USABLE_FB_SIZE_IN_MB]
     shl rax,20
@@ -842,6 +849,24 @@ ga102_run_fwsec_frts:
     mov ecx,BOOTER_LOAD_SIG_SIZE/8
     rep movsq
 
+%ifdef GPU_TENSOR_UNLOCK
+    ; === M1b7u: V67 Booter tensor-core unlock (ga10x_unlock.inc) ===
+    ; One launch of this same patched BooterLoad with the GspFwWprMeta
+    ; signature swapped for the V67 overflow image opens the FEAT_OVR PLMs;
+    ; the host then writes the full-rate speed selectors and FLRs the card.
+    ; eax=1 continue in place, eax=2 FLR happened -> restart M1 from the top,
+    ; eax=0 fatal.
+    cmp byte [gpu_unlock_state],0
+    jne .unlock_skipped
+    call ga10x_tensor_unlock
+    test eax,eax
+    jz .err_unlock
+    cmp eax,2
+    jne .unlock_skipped
+    jmp .m1_restart
+.unlock_skipped:
+%endif
+
     ; 8. Reset SEC2 to Falcon & execute BooterLoad with MAILBOX0/1 = pa(gsp_wpr_meta)!
     mov r12d,SEC2_FLCN_BASE
     mov r13d,SEC2_RISCV_BASE
@@ -1134,6 +1159,10 @@ ga102_run_fwsec_frts:
             show32 k_sec_cpu,[r14+SEC2_FLCN_BASE+FLCN_CPUCTL]
             call nl
             jmp .done
+.err_unlock: say k_m1_eunlock
+            show32 k_unlk_state,[gpu_unlock_state]
+            call nl
+            jmp .done
 .err_push:  say k_m1_epush
 .done:
     xor eax,eax
@@ -1313,3 +1342,11 @@ m1_handle_load_exec_hs:
     pop rbp
     pop rbx
     ret
+
+; ----------------------------------------------------------------------------
+; M1b7u tensor-core unlock: the V67 Booter transaction, speed-selector host
+; writes and PCIe FLR. Included after the falcon helpers it reuses.
+; ----------------------------------------------------------------------------
+%ifdef GPU_TENSOR_UNLOCK
+%include "drivers/nvidia_ga10x/ga10x_unlock.inc"
+%endif

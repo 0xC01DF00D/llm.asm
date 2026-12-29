@@ -19,6 +19,27 @@ LICENSING OF THIS REPOSITORY
 3. Files with their own notices.
    A file that carries its own copyright or license notice keeps that notice.
 
+4. GA10x/AD10x tensor-core unlock (M1b7u).
+   The speed-selector unlock implemented in
+   00-engine/baremetal/drivers/nvidia_ga10x/ga10x_unlock.inc and
+   ga10x_unlock_payload.inc is original NASM work written for this
+   repository under the repository license. It applies a hardware
+   boot-transaction technique that is publicly documented: the FEAT_OVR
+   privilege-level-mask and speed-selector registers, the privilege-level
+   model, and the SEC2 Booter signature-overflow mechanism are described in
+   the write-ups of Zagitta/gpu-unlock ("How Ampere was unlocked") and the
+   Consensus-Protocol/cmp170hx privilege-level-masks notes; the Linux loading
+   geometry and register sequence those documents record trace to
+   amoghmunikote/cmpunlocker (GPL-2.0) and elias-gaeros/gpu-unlock (RTX 4090
+   register report). No code or payload table was copied from those GPL-2.0
+   projects: the register addresses and values are unprotectable hardware
+   facts, and the Booter-internal gadget offsets shipped here were re-derived
+   from the MIT-licensed NVIDIA open-gpu-kernel-modules 610.43.0x bindata
+   that this repository already extracts and embeds for its own GSP-RM
+   boot. The technique is executed by this repository's own NASM expression
+   only. Users redistributing the generated firmware images remain subject
+   to the NVIDIA driver license terms noted for the R610 blobs.
+
 Full hash of the reference commit:
 c875cf61e4f0c1d7412b1ddcde59f19bfbebbcea
 

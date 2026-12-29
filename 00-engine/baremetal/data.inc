@@ -171,6 +171,26 @@ k_m1_bl_fuse: db `BooterLoad SEC2 fuse=`,0
 k_m1_bl_sidx: db ` sigIdx=`,0
 k_m1_bl_ok: db `BooterLoad DONE! SEC2_MB0=`,0
 k_m1_bl_fail: db `M1 ERR: BooterLoad failed SEC2_MB0=`,0
+k_unlk_plm0: db ` FEAT_PLM(closed)=`,0
+k_unlk_plm1: db ` FEAT_PLM=`,0
+k_unlk_rplm: db ` SEC2_RESET_PLM=`,0
+k_unlk_fbpa: db ` FBPA_PLM=`,0
+k_unlk_ss0: db ` SS0=`,0
+k_unlk_ss1: db ` SS1=`,0
+k_unlk_mb0: db ` MB0=`,0
+k_unlk_mb1: db ` MB1=`,0
+k_unlk_pmc: db ` PMC_BOOT_0=`,0
+k_unlk_bl_size: db ` bytes`,0
+k_unlk_done: db `TENSOR UNLOCK: full-rate SS0/SS1 live, FLR clean`,0
+k_unlk_already: db `TENSOR UNLOCK: PLM open (warm boot), selectors refreshed`,0
+k_unlk_expfail: db `TENSOR UNLOCK: V67 launch failed, recovering via FLR`,0
+k_unlk_selfail: db `TENSOR UNLOCK: selector write rejected, recovering via FLR`,0
+k_unlk_flrfail: db `TENSOR UNLOCK: FLR failed`,0
+k_unlk_blob: db `TENSOR UNLOCK: booter blob mismatch (size=`,0
+k_unlk_noflr: db `TENSOR UNLOCK: no PCIe FLR capability, skipped`,0
+k_unlk_display: db `TENSOR UNLOCK: skipped, GPU owns UEFI display (FLR blanks it; build GPU_TENSOR_UNLOCK_FORCE=1 to force)`,0
+k_m1_eunlock: db `M1 ERR: tensor unlock fatal,`,0
+k_unlk_state: db ` unlock_state=`,0
 k_m1_gsp_rv: db ` GSP_RV_CPU=`,0
 k_m1_rpcs_sent: db `M1 Init RPCs queued (SYSINFO + REGISTRY), waiting for GSP status queue...\r\n`,0
 k_m1_statq_ok: db `M1 GSP STATUS QUEUE LINKED! Polling GSP events...\r\n`,0

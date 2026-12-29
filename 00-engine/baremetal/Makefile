@@ -4,6 +4,21 @@ export TMPDIR := $(CURDIR)/build
 TARGET ?= nvidia-ga10x
 include ../targets/$(TARGET).mk
 
+# Tensor-core unlock (V67 Booter transaction + PCIe FLR) for GA10x/AD10x:
+# lifts the GeForce half-rate cap on FP16/BF16/TF32 tensor math with FP32
+# accumulation. Default on; the transaction gates itself (PLM state, booter
+# blob identity, display ownership, FLR capability) and skips cleanly back
+# to the stock boot on any mismatch. GPU_TENSOR_UNLOCK=0 compiles it out.
+# GPU_TENSOR_UNLOCK_FORCE=1 overrides the display-ownership gate (the FLR
+# blanks a console owned by the unlocked GPU for the rest of the boot).
+GPU_TENSOR_UNLOCK ?= 1
+ifeq ($(GPU_TENSOR_UNLOCK),1)
+BAREMETAL_DEFINES += -DGPU_TENSOR_UNLOCK
+endif
+ifeq ($(GPU_TENSOR_UNLOCK_FORCE),1)
+BAREMETAL_DEFINES += -DGPU_TENSOR_UNLOCK_FORCE
+endif
+
 # Ada (AD10x) shares the Ampere driver sources; only its PCI table lives in drivers/nvidia_ad10x.
 GPU_DRIVER_SRC ?= $(GPU_DRIVER)
 GSP_CHIP ?= GA102
@@ -24,7 +39,7 @@ USB_OUT ?= build/llm-asm-$(TARGET)-usb.img
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 NVPROBE := build/nvprobe
 
-.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit
+.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit test-unlock test-crypto test-tls13
 
 NET_DEPS := $(wildcard hal/*.inc drivers/net_*/*.inc drivers/usb_xhci/*.inc net/*.inc)
 
@@ -127,6 +142,20 @@ $(NVPROBE)/BOOTX64.EFI: tests/nvprobe.asm efi_header.inc $(NVPROBE)/nasm.flags
 
 nvprobe-audit: $(NVPROBE)/BOOTX64.EFI tests/test_nvprobe_ro.py
 	python3 tests/test_nvprobe_ro.py $(NVPROBE)/BOOTX64.EFI "$(NASMFLAGS)"
+
+# Synthetic checks for the tensor-unlock payload image and WPR meta offsets.
+test-unlock: tests/test_tensor_unlock.py
+	python3 tests/test_tensor_unlock.py
+
+# Phase-1 QUIC/TLS crypto differential tests (Unicorn x86-64 VM).
+test-crypto: tests/test_crypto.py
+	python3 tests/test_crypto.py
+
+# Phase-2 TLS 1.3 client tests: RFC 8448 vectors + a live handshake with a
+# real TLS 1.3 server (default www.google.com:443, override with
+# TLS13_TEST_HOST=).
+test-tls13: tests/test_tls13.py
+	python3 tests/test_tls13.py
 
 $(NVPROBE)/optical/esp.img: $(NVPROBE)/BOOTX64.EFI
 	rm -f $@

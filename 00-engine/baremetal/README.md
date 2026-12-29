@@ -35,6 +35,24 @@ M0 boots a hand-built AMD64 PE32+ EFI application, loads the Qwen3 ASML v2 model
 
 These M0 transcripts cover Q35/OVMF and the native firmware-data tests. The VBIOS fixture uses a synthetic chained ROM and the R610 driver’s FRTS declarations.
 
+## QUIC/TLS 1.3 crypto substrate (Phase 1 of the tunnel connector)
+
+`make test-tls13` drives the NASM TLS 1.3 client through the RFC 8448
+byte-exact vectors AND a **live handshake with a real TLS 1.3 server**
+(default `www.google.com:443`) including an HTTP exchange over the NASM-encrypted tunnel.
+
+`make test-crypto` runs the AES-GCM / HKDF / X25519 differential suite under a
+Unicorn x86-64 VM: the NASM modules in `net/crypto_*.inc` are called directly
+and compared against the Python stdlib, FIPS-197/Go GCM vectors and the RFC
+7748 reference, plus randomized fuzzing and per-call ABI checks. See
+`ARCHITECTURE.md` ("Tunnel crypto substrate"). These primitives feed the
+planned QUIC + TLS 1.3 client for a scaled-down cloudflared tunnel connector
+(edge: `quic.cftunnel.com:7844`, ALPN "argotunnel").
+
+## Tensor-core unlock (M1b7u)
+
+
+
 ## Build and reproduce
 
 Run these commands in this directory on x86-64 Linux. The EFI build uses NASM's flat binary output. Host tools are Python 3.10+, GNU binutils, dosfstools, mtools, gdisk, xorriso, QEMU/KVM, OVMF and Clang. The media build requires about 4 GiB of temporary disk space, plus space for the NVIDIA reference checkout. QEMU uses one vCPU and a private copy of the 4 MiB VARS file for each boot.
@@ -85,3 +103,6 @@ The serial capture removes OVMF screen-control escapes and carriage returns. [Ar
 `make bmb BMB_STEP=9` adds `drivers/nvidia_gb20x/bmb_m2.inc`: golden-context promotion, external VAS user GPFIFO channels (`0xCEC0` compute and `0xCAB5` copy), VRAM page tables, SM120 hello kernel dispatch (sharing `00-engine/kernels/sm86/dense/hello_kernel.inc`), and CE DMA copy roundtrip with full channel teardown and clean GSP unload. Proven end-to-end on a physical RTX 5090 (GB202, GSP firmware `610.43.02`, boot S9x: compute token `0x40000002`, copy token `0x40000003`, SM120 hello `256/256`, CE copy `256/256`, clean unload code `360`, 0 Xids; earlier `S9c`-`S9r` comments in `bmb_m2.inc` document prior bring-up milestones). `make bmb-audit-all` audits S9 alongside S2-S8, and `make bmb-sim-m2` runs the blob-free QEMU/OVMF M2 simulation cases.
 
 Run `make m3hw-audit` in this directory to build and audit the S9 M3 EFI with a synthetic GGUF manifest. The target writes `build/bmb-610-s9-m3hw-audit/BOOTX64.EFI` and needs no GPU, firmware blobs, model download, or boot media.
+
+
+`make test-unlock` verifies the V67 Booter payload image byte-for-byte against an independent Python reference (GA102 and AD102 variants) and pins the `GspFwWprMeta` signature-field offsets (72/80) the transaction swaps. The full transaction runs on hardware during the M1 boot; see `drivers/nvidia_ga10x/ga10x_unlock.inc`. Build flags: `GPU_TENSOR_UNLOCK=0|1` (default 1), `GPU_TENSOR_UNLOCK_FORCE=1` to force past the display-ownership gate.

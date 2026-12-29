@@ -612,6 +612,13 @@ check_model:
 %include "net/tcp.inc"
 %define HTTP_HAS_FB 1
 %include "net/http_openai.inc"
+; Phase-1 QUIC/TLS 1.3 crypto substrate (tunnel connector): HKDF/HMAC on the
+; existing SHA-256, AES-GCM via AES-NI+PCLMULQDQ, and X25519.
+%include "load/sha256.inc"
+%include "net/crypto_hkdf.inc"
+%include "net/crypto_aesgcm.inc"
+%include "net/crypto_x25519.inc"
+%include "net/tls13_client.inc"
 %include "drivers/nvidia_ga10x/r610_rpc.asm"
 %include "drivers/nvidia_ga10x/radix3.asm"
 %include "drivers/nvidia_ga10x/vbios_fwsec.asm"
@@ -649,6 +656,12 @@ manifest:
 %endif
 %include "data.inc"
 %ifndef GPU_TARGET_POLARIS
+%include "load/sha256_data.inc"
+%include "net/crypto_aesgcm_data.inc"
+%include "net/crypto_x25519_data.inc"
+%ifdef GPU_TENSOR_UNLOCK
+%include "drivers/nvidia_ga10x/ga10x_unlock_payload.inc"
+%endif
 %include "build/ga102_blobs.inc"
 %endif
 align 512, db 0
