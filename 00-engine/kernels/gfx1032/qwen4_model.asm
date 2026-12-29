@@ -6226,8 +6226,8 @@ pf_emit:
     syscall
 
 ; pf_gemm(rdi = token 0's marker, rsi = token 1's marker): the marker's GEMV
-; (or hcup) for all [pf_nb] tokens, 4 per launch; strides from the two tokens'
-; pointers
+; (4 tokens per launch) or hcup (8 tokens per launch) for all [pf_nb] tokens;
+; strides from the two tokens' pointers
 pf_gemm:
     push    rbx
     push    r12
@@ -6251,6 +6251,10 @@ pf_gemm:
     mov     r15, [pf_nb]
     sub     r15, r14
     mov     eax, 4
+    cmp     dword [rbx], PF_HCUP
+    jne     .g_cap
+    mov     eax, 8                          ; hcup_mt handles up to 8 tokens per launch
+.g_cap:
     cmp     r15, rax
     cmova   r15, rax                        ; tokens in this launch
     mov     eax, [rbx]
@@ -6332,6 +6336,8 @@ pf_gemm:
     mov     [rax + 44], r13d
     mov     [rax + 48], ebp
     mov     [rax + 52], r15d
+    add     r14, 8
+    jmp     .g
 .n:
     add     r14, 4
     jmp     .g
