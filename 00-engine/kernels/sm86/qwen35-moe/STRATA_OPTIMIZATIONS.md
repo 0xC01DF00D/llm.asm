@@ -1,0 +1,118 @@
+# Strata-derived optimization plan (branch `perf/strata-optimizations`)
+
+Reference: the local Strata clone (`strata/`, github.com/niko1221/strata) — see
+`strata/docs/` for the per-feature notes cited below. Goal: bring the Strata
+ideas that fit the bare-metal / SM86 Qwen4-35B-A3B engine in this directory
+into llm.asm.
+
+## Already present in llm.asm (do not re-do)
+
+- continuous batching / slot HTTP (`host_slots.inc`, `host_slot_http.inc`)
+- paged KV + slot radix cache (`kv_blocks.inc`, `kv_radix.inc`, `kv_cover.inc`)
+- resident prompt checkpoint (`serve_prefix.inc`, `kv_checkpoint.inc`)
+- MTP speculative decode K = 1..3 (`host_graph.asm`, `kernels_mtp_pair.asm`)
+- QSA attention kernels, MMVQ small-batch paths, PLE n-gram table
+- OpenAI server + SSE streaming (`main.asm`, `host_slot_http.inc`)
+
+## Not applicable
+
+| Strata feature | Why not |
+|---|---|
+| expert offload cache / `DISJOINT_EXPERT_CACHE` / `VRAM_ELASTIC` / `EXCHANGE_ROTATION` | all experts stay resident on the 3090 (24 GB) |
+| `KV_PREFETCH` | KV lives in VRAM, not streamed from host RAM |
+| `BATCHED_DMA`, `logit_bias` | no host upload path / API feature, not perf |
+
+## Work items (in order)
+
+### 1. FP8 / INT8 KV cache  — status: IN PROGRESS
+
+- Strata: `docs/INKLING_KV.md` — `--kv auto` → FP8 on CUDA by default
+  ("KL 0.005 against FP16", top-1 95–98 %), half the bytes of FP16.
+- Now: `kv_half` (1 = FP16, 0 = FP32) in `main.asm`; `kv_plane` in
+  `kv_blocks.inc` = `kvwidth << 10 >> kv_half`; attention kernels
+  `k_qk_norm_rope_kv_half` / `k_attn_gate_*_half` in `kernels_decode.asm`
+  and `kernels_attention.asm` read/write FP16 K/V directly.
+- Plan:
+  1. new `kv_q8` mode (flag `--kv-int8`, `kv_q8: resb 1`) beside `kv_half`;
+     `kv_plane` and `kv_cover.inc` get the 1-byte element size.
+  2. KV write path: store `int8` K/V + a per-row (or per-16/32-elem block)
+     `fp16` scale. Candidate scale granularity: one scale per 128
+     elements/head (cheapest; check error on Qwen4 attention).
+  3. attention kernels: dequant K/V in registers (`cvt` → fp16/fp32) before
+     the HMMA / dot; or quantize the query side and use DP4A for the score
+     (Q·K) and a scaled V accumulate for P·V.
+  4. host wiring: `host_graph.asm` kernel selection (`kv_half` checks near
+     lines 6761–7080), `host_batch_body.inc:35`, `host_qwen4.asm:451`,
+     `kv_blocks.inc` sizing, CLI (`main.asm`).
+  5. verification: logits/KLD vs FP16 KV on a fixed prompt (the
+     `tests/test_parity.py` style check), plus `test_kv_blocks`,
+     `test_kv_cover`, `test_slot_kv` and a context-doubling run at 128K.
+- Payoff: 64K FP16 KV uses ~? GB on the 24 GB 3090 (HUD showed
+  22.4/24.5 GB used) → int8 KV halves that → 128K context or ~2 GB more
+  headroom for prefill chunks / expert cache.
+
+### 2. KVA — approximate late-layer state for long cold prompts
+
+- Strata: `docs/KVA.md` (`STRATA_KVA=1`, opt-in, approximate).
+- Idea: prefill a long prompt exactly through the early layers; for the late
+  layers only build their recurrent state (Gated DeltaNet conv + recurrence,
+  attention K/V pages), skipping the attention output projection, FFN and
+  routed-expert work (nothing reads those results for non-final positions).
+  Then read the last positions fully and decode normally against that state.
+- llm.asm files: `host_graph.asm` (layer loop / prefill), `host_qwen4.asm`
+  (GDN state), `kernels_delta_wy.asm`, `conv4_output.inc`, `gdn_decay.inc`.
+- Risk: approximation quality; gate behind a flag, verify logits on the
+  final positions only.
+
+### 3. `--prefill-head-alias` — lend the output head's VRAM to the prompt path
+
+- Strata: `docs/PREFILL_HEAD_ALIAS.md` (head and prompt buffers never live at
+  the same time; unload the head during prefill, reinstantiate before decode).
+- llm.asm: VRAM allocation in `host_graph.asm` / `host_device.asm`,
+  `main.asm` (head pointer), prefill chunk sizing.
+- Payoff: bigger prefill chunks with the ~2 GB free VRAM on the 3090.
+
+### 4. EXPDEC-style shared-memory staging for grouped verify-window experts
+
+- Strata: `docs/EXPERTDEC.md` — stage the group's activation blocks in shared
+  memory in a bank-conflict-free layout instead of re-reading them per expert
+  entry; stage IQ codebooks in smem; R rows per lane; rb rows per block.
+- llm.asm: IQ4_XS / IQ3_XXS / IQ3_S grouped expert kernels
+  (`kernels_gsq_*.inc`, `kernels_iq.inc`, `host_gsq_stream.inc`).
+
+### 5. MMVQ interleaved small-batch matvec + rows-per-warp tables
+
+- Strata: `docs/MMVQ_IL_TABLE.md` — interleaved q8_1 activation copy; a
+  table of rows-per-warp by (quant, token count 2–8, matrix row count).
+- llm.asm: `kernels_decode.asm` / `kernels_batch_wide.inc` MMVQ paths for the
+  MTP verify window.
+
+### 6. Prompt-lookup / suffix drafting (+ optional DFlash-2 drafter)
+
+- Strata: `docs/HOW_IT_WORKS.md` — when the reply repeats the context (code
+  edits, quoted text) draft up to 5 tokens copied from earlier in the
+  prompt, only where acceptance × cost pays; 6–11 % faster.
+- llm.asm: MTP draft loop in `host_graph.asm`; add a lookup draft source
+  ahead of the MTP drafts (verified the same way).
+- Optional bigger lift: external trained drafter (DFlash-2).
+
+### 7. Prompt-cache checkpoint policies
+
+- Strata: `docs/PROMPT_CACHE_TAIL.md` (extra checkpoint at the chunk boundary
+  nearest the prompt end) and `docs/MESSAGE_BOUNDARY_CACHE.md` (checkpoint at
+  the previous turn boundary so an edited last message still reuses history).
+- llm.asm: `kv_checkpoint.inc`, `kv_radix.inc`, `serve_prefix.inc`.
+
+### 8. QSAROWS — queries in registers in the QSA decode block-score kernel
+
+- Strata: `docs/QSAROWS.md` — keep the verify window's queries in registers
+  instead of re-reading them from shared memory per key block.
+- llm.asm: `kernels_attention.asm` (`QSA_SUBTILE_QK`, `QSA_BLOCK_ADDR`).
+
+## Verification for every item
+
+- `make test-parity` / `tests/test_parity.py` (logits vs reference) where the
+  change affects numerics.
+- Existing CPU/Unicorn tests: `make test-kv-blocks`, `make test-kv-cover`,
+  `make test-slots`, `make test-mtp`.
+- Throughput: `build/qwen35 ... --tokens -p ... -n N` before/after on the 3090.
