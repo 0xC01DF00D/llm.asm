@@ -2827,6 +2827,48 @@ KERNEL k_rmsnorm_swiglu_heads
     S_MOV_R R5, (%2+1), CTRL_ALU(6)
 %endmacro
 
+
+; ---------------------------------------------------------------------------
+; KV_Q8_STORE - quantize this thread's two KV values (lo = element tid,
+; hi = element tid+128) to int8 with one fp16 scale per 32-value warp group.
+;   %1 = code base reg  (page + row*stride + kh*hdim, byte offset)
+;   %2 = lo fp32 reg, %3 = hi fp32 reg
+;   %4 = scale base reg (page + row*stride + kvwidth + (kh*hdim >> 4))
+; Clobbers R24-R37.  Layout per plane row: codes[0..kvwidth) scales[kvwidth..).
+; ---------------------------------------------------------------------------
+%macro KV_Q8_STORE 4
+    S_FMAX_ABS_R        R24, RZ, %2, CTRL_ALU(1)
+    S_FMAX_ABS_R        R25, RZ, %3, CTRL_ALU(1)
+    %assign _d 16
+    %rep 5
+        S_SHFL_BFLY     R30, R24, _d, CTRL_WR(2, 1)
+        S_SHFL_BFLY     R31, R25, _d, CTRL_WR(4, 4)
+        S_FMAX_R        R24, R24, R30, CTRL_WAIT(4, 1)
+        S_FMAX_R        R25, R25, R31, CTRL_WAIT(16, 6)
+        %assign _d (_d >> 1)
+    %endrep
+    S_MUFU              MUFU_RCP, R28, R24, CTRL_WR(2, 1)
+    S_MUFU              MUFU_RCP, R29, R25, CTRL_WR(4, 4)
+    S_FMUL_I            R30, R24, F32_INV_127, CTRL_ALU(1)
+    S_FMUL_I            R31, R25, F32_INV_127, CTRL_ALU(1)
+    S_F32_TO_F16_PACK   R30, RZ, R30, CTRL_WAIT(4, 1)
+    S_F32_TO_F16_PACK   R31, RZ, R31, CTRL_WAIT(16, 6)
+    S_FMUL_I            R28, R28, F32_127, CTRL_ALU(1)
+    S_FMUL_I            R29, R29, F32_127, CTRL_ALU(1)
+    S_MOV_I             R32, 0x4b400000, CTRL_ALU(6)
+    S_FFMA_R            R33, %2, R28, R32, CTRL_ALU(4)
+    S_FFMA_R            R34, %3, R29, R32, CTRL_ALU(6)
+    S_IADD3_R           R35, %1, R0, RZ, CTRL_ALU(1)   ; lo address = base + tid
+    S_STG_E_U8          R35, 0, R33, CTRL_ALU(1)
+    S_STG_E_U8          R35, 128, R34, CTRL_ALU(6)     ; element tid+128
+    S_LOP3_I            R36, R0, 31, LOP3_AND, CTRL_ALU(1)
+    S_ISETP_U32_I       CMP_EQ, P1, R36, 0, CTRL_YLD(13) ; lane 0 of each warp
+    S_SHF_R_U32_I       R37, R0, 5, CTRL_ALU(6)         ; warp 0..3 = group (lo)
+    S_IMAD_WIDE_U32_I   R36, R37, 2, %4, CTRL_ALU(1)
+    S_STG_E_U16         R36, 0, R30, CTRL_ALU(1), PRED_P1
+    S_STG_E_U16         R36, 8, R31, CTRL_ALU(6), PRED_P1
+%endmacro
+
 %macro QK_NORM_ROPE_KV 2
 KERNEL %1
     S_S2R               R0, SR_TID_X, CTRL_WR(0, 1)     ; tid (0..127)
@@ -3113,6 +3155,21 @@ KERNEL %1
 %endif
     S_NOP               CTRL_WAIT(16, 1)
 %endif
+%ifdef KV_Q8_KERNEL
+    S_SHF_R_U32_I       R34, R17, 4, CTRL_ALU(1)
+    S_IADD3_R           R34, R17, R34, RZ, CTRL_ALU(6)
+    S_IMAD_R            R20, R20, R34, RZ, CTRL_ALU(6)
+    S_IMAD_R            R20, R18, R12, R20, CTRL_ALU(6)
+    S_IADD3_R           R6, R6, R20, RZ, CTRL_ALU(6)
+    S_LDG_E             R26, R4, 0,   CTRL_WR(0, 1)
+    S_LDG_E             R27, R4, 512, CTRL_WR(1, 4), PRED_P4
+    ; scale base = code base + kvwidth + (vh*hdim >> 4)
+    S_SHF_R_U32_I       R37, R20, 4, CTRL_WAIT(2, 6)
+    S_IADD3_R           R37, R37, R17, RZ, CTRL_ALU(6)
+    S_IADD3_R           R37, R6, R37, RZ, CTRL_ALU(6)
+    KV_Q8_STORE         R6, R26, R27, R37
+    FINISH
+%else
     S_IMAD_R            R20, R20, R17, RZ, CTRL_ALU(6)
     S_IMAD_R            R20, R18, R12, R20, CTRL_ALU(6)
     S_IADD3_R           R20, R20, R0, RZ, CTRL_ALU(6)
@@ -3129,9 +3186,13 @@ KERNEL %1
     S_STG_E             R6, 512, R27, CTRL_WAIT(2, 6), PRED_P4
 %endif
     FINISH
+%endif
 %endmacro
 QK_NORM_ROPE_KV k_qk_norm_rope_kv, 4
 QK_NORM_ROPE_KV k_qk_norm_rope_kv_half, 2
+%define KV_Q8_KERNEL
+QK_NORM_ROPE_KV k_qk_norm_rope_kv_q8, 2
+%undef KV_Q8_KERNEL
 %ifdef Q4_BATCH_WIDE
 %define WIDE_ATTN_ROW
 QK_NORM_ROPE_KV k_qk_rope_wide, 2
