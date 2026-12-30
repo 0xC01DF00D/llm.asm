@@ -54,7 +54,7 @@ qwen35_bin   := $(QWEN35)/build/qwen35-trace
 qwen35_model := qwen35-0.8b
 qwen35_args  := --gpu 0 --raw -n $(GEN)
 
-.PHONY: all bins record compare list digest baseline check-baseline test clean FORCE
+.PHONY: test-kv-q8 all bins record compare list digest baseline check-baseline test clean FORCE
 
 all: bins
 
@@ -84,6 +84,21 @@ record: bins $(foreach e,$(ENGINES),$(BUILD)/$($(e)_model)$(L).gguf)
 			printf '%-14s ' $$e-$$p; python3 -B cmp.py --list $$d/engine $$d/trace.bin | tail -n 1; \
 		done; \
 	done
+
+# --kv-int8 selects the int8-KV kernels (no GPU: the trace NVRM records them).
+test-kv-q8: bins $(BUILD)/qwen35-0.8b-L4.gguf
+	@rm -rf $(BUILD)/q8 && mkdir -p $(BUILD)/q8
+	@cp $(qwen35_bin) $(BUILD)/q8/engine
+	@(cd $(BUILD)/q8 && ./engine -m ../qwen35-0.8b-L4.gguf $(qwen35_args) --kv-int8 -p "$(SHORT)" > out.txt 2>&1)
+	@python3 -B cmp.py --list $(BUILD)/q8/engine $(BUILD)/q8/trace.bin > $(BUILD)/q8/list.txt
+	@grep -q k_qk_norm_rope_kv_q8 $(BUILD)/q8/list.txt || { echo "missing k_qk_norm_rope_kv_q8" >&2; exit 1; }
+	@grep -q k_attn_gate_256_q8 $(BUILD)/q8/list.txt || { echo "missing k_attn_gate_256_q8" >&2; exit 1; }
+	@rm -f $(BUILD)/q8/trace.bin
+	@(cd $(BUILD)/q8 && ./engine -m ../qwen35-0.8b-L4.gguf $(qwen35_args) --kv-int8 -p "$(LONG)" > out2.txt 2>&1)
+	@python3 -B cmp.py --list $(BUILD)/q8/engine $(BUILD)/q8/trace.bin > $(BUILD)/q8/list2.txt
+	@grep -q k_flash256_qsa_q8 $(BUILD)/q8/list2.txt || { echo "missing k_flash256_qsa_q8" >&2; exit 1; }
+	@grep -q k_qk_norm_rope_kv_q8 $(BUILD)/q8/list2.txt || { echo "missing k_qk_norm_rope_kv_q8 (prefill)" >&2; exit 1; }
+	@tail -1 $(BUILD)/q8/list2.txt
 
 # compare A=tag B=tag
 compare:
