@@ -606,6 +606,7 @@ check_model:
 %endif
 %include "drivers/net_e1000/e1000.inc"
 %include "drivers/net_rtl8168h/rtl8168h.inc"
+%include "drivers/net_rtl8125/rtl8125.inc"
 %define TUNNEL_BM 1
 %include "net/eth_arp.inc"
 %include "net/ipv4_icmp.inc"

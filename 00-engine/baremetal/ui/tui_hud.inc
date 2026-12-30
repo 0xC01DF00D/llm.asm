@@ -1803,6 +1803,33 @@ tui_hud_refresh_cards:
     mov r8d,[os_theme+TH_BG_PANEL]
     call fb_text1x
 .done:
+%ifdef TUNNEL_BM
+    ; ---- Cloudflare tunnel connector status (serving / 4) ----
+    call tunnel_bm_serving_count
+    mov r12d,eax
+    lea rdi,[hud_str_buf]
+    add al,'0'
+    mov [rdi],al
+    mov byte [rdi+1],'/'
+    mov byte [rdi+2],'0'+TBM_NCONN
+    mov byte [rdi+3],0
+    mov edi,HUD_IN_X
+    mov esi,746
+    lea rdx,[k_hud_tun_lbl]
+    mov ecx,[os_theme+TH_MUTED]
+    mov r8d,[os_theme+TH_BG_PANEL]
+    call fb_text1x
+    mov ecx,[os_theme+TH_MUTED]
+    cmp r12d,TBM_NCONN
+    jne .tun_col
+    mov ecx,[os_theme+TH_TEAL]
+.tun_col:
+    mov edi,866
+    mov esi,746
+    lea rdx,[hud_str_buf]
+    mov r8d,[os_theme+TH_BG_PANEL]
+    call fb_text1x
+%endif
     pop r15
     pop r14
     pop r13

@@ -57,6 +57,23 @@ tbm_boot_msg:
     dq 0
 
 ; ---------------------------------------------------------------------------
+; tunnel_bm_serving_count() -> eax = number of connections in serving state
+; ---------------------------------------------------------------------------
+tunnel_bm_serving_count:
+    xor eax,eax
+    xor ecx,ecx
+    lea rdx,[tbm_state]
+.lp:
+    cmp byte [rdx+rcx],TBM_S_SERVE
+    jne .n
+    inc eax
+.n:
+    inc ecx
+    cmp ecx,TBM_NCONN
+    jb .lp
+    ret
+
+; ---------------------------------------------------------------------------
 ; tbm_send(rdi=buf, esi=len, edx=idx) - send a UDP datagram to the edge
 ; ---------------------------------------------------------------------------
 tbm_send:

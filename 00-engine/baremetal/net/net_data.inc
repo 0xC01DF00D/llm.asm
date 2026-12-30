@@ -24,6 +24,7 @@ c_net:           db `net`,0
 ; HUD Card 5 Network Line strings
 k_hud_net_lbl:   db `NET  : `,0
 k_hud_net_off:   db `OFFLINE (no NIC)`,0
+k_hud_tun_lbl:   db `TUN  : `,0
 k_hud_net_p8080: db `:8080 [`,0
 k_hud_net_rb:    db `]`,0
 
