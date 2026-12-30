@@ -85,20 +85,37 @@ record: bins $(foreach e,$(ENGINES),$(BUILD)/$($(e)_model)$(L).gguf)
 		done; \
 	done
 
-# --kv-int8 selects the int8-KV kernels (no GPU: the trace NVRM records them).
-test-kv-q8: bins $(BUILD)/qwen35-0.8b-L4.gguf
+# --kv-int8 selects the int8-KV kernels. Uses the Qwen4-35B-A3B architecture
+# (qwen4exp): a synthetic model built from the first Q4_LAYERS blocks of the
+# real GGUF's header (zero data), because the QSA GQA-8 / sparse / decode
+# kernels are the ones the engine picks for that model.
+Q4_REAL ?= $(abspath ../../../UD-IQ4_XS/Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00001-of-00002.gguf)
+Q4_LAYERS ?= 8
+Q4_SPARSE_REPS ?= 250
+
+$(BUILD)/qwen4-L$(Q4_LAYERS).gguf: synth_qwen4.py $(Q4_REAL) | $(BUILD)
+	python3 -B synth_qwen4.py $(Q4_REAL) $@ --layers $(Q4_LAYERS)
+
+test-kv-q8: bins $(BUILD)/qwen4-L$(Q4_LAYERS).gguf
 	@rm -rf $(BUILD)/q8 && mkdir -p $(BUILD)/q8
 	@cp $(qwen35_bin) $(BUILD)/q8/engine
-	@(cd $(BUILD)/q8 && ./engine -m ../qwen35-0.8b-L4.gguf $(qwen35_args) --kv-int8 -p "$(SHORT)" > out.txt 2>&1)
-	@python3 -B cmp.py --list $(BUILD)/q8/engine $(BUILD)/q8/trace.bin > $(BUILD)/q8/list.txt
-	@grep -q k_qk_norm_rope_kv_q8 $(BUILD)/q8/list.txt || { echo "missing k_qk_norm_rope_kv_q8" >&2; exit 1; }
-	@grep -q k_attn_gate_256_q8 $(BUILD)/q8/list.txt || { echo "missing k_attn_gate_256_q8" >&2; exit 1; }
+	@cp $(BUILD)/qwen4-L$(Q4_LAYERS).gguf $(BUILD)/q8/m.gguf
+	@cd $(BUILD)/q8 && ./engine -m m.gguf --gpu 0 --raw -n 4 --kv-int8 -p "$(SHORT)" > out1.txt 2>&1
+	@python3 -B cmp.py --list $(BUILD)/q8/engine $(BUILD)/q8/trace.bin > $(BUILD)/q8/l1.txt
+	@for k in k_qk_norm_rope_kv_q8 k_attn_gate_256_q8 k_flash256_qsa_q8; do \
+		grep -q $$k $(BUILD)/q8/l1.txt || { echo "missing $$k" >&2; exit 1; }; done
 	@rm -f $(BUILD)/q8/trace.bin
-	@(cd $(BUILD)/q8 && ./engine -m ../qwen35-0.8b-L4.gguf $(qwen35_args) --kv-int8 -p "$(LONG)" > out2.txt 2>&1)
-	@python3 -B cmp.py --list $(BUILD)/q8/engine $(BUILD)/q8/trace.bin > $(BUILD)/q8/list2.txt
-	@grep -q k_flash256_qsa_q8 $(BUILD)/q8/list2.txt || { echo "missing k_flash256_qsa_q8" >&2; exit 1; }
-	@grep -q k_qk_norm_rope_kv_q8 $(BUILD)/q8/list2.txt || { echo "missing k_qk_norm_rope_kv_q8 (prefill)" >&2; exit 1; }
-	@tail -1 $(BUILD)/q8/list2.txt
+	@cd $(BUILD)/q8 && ./engine -m m.gguf --gpu 0 --raw -n 4 --kv-int8 -p "$(LONG)" > out2.txt 2>&1
+	@python3 -B cmp.py --list $(BUILD)/q8/engine $(BUILD)/q8/trace.bin > $(BUILD)/q8/l2.txt
+	@grep -q k_flash256_qsa_gqa8_q8 $(BUILD)/q8/l2.txt || { echo "missing k_flash256_qsa_gqa8_q8" >&2; exit 1; }
+	@rm -f $(BUILD)/q8/trace.bin
+	@cd $(BUILD)/q8 && ./engine -m m.gguf --gpu 0 --raw -n 4 --kv-int8 -p "$$(python3 -c 'print("Explain x86 assembly language in one sentence. " * int("$(Q4_SPARSE_REPS)"))')" > out3.txt 2>&1
+	@python3 -B cmp.py --list $(BUILD)/q8/engine $(BUILD)/q8/trace.bin > $(BUILD)/q8/l3.txt
+	@for k in k_flash256_qsa_sparse_gqa8_q8 k_flash256_dec_gqa8_sparse_q8 k_idx_topk_512; do \
+		grep -q $$k $(BUILD)/q8/l3.txt || { echo "missing $$k" >&2; exit 1; }; done
+	@echo "q8 kernels selected:"; \
+		cat $(BUILD)/q8/l1.txt $(BUILD)/q8/l2.txt $(BUILD)/q8/l3.txt | \
+		grep -oE "k_[a-z0-9_]*q8[a-z0-9_]*" | sort -u | tr '\n' ' '; echo
 
 # compare A=tag B=tag
 compare:
