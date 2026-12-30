@@ -1,0 +1,138 @@
+"""int8 (q8) KV cache: emulated SASS checks for the q8 write and attention kernels.
+
+Run with a python that has numpy (macOS: /usr/bin/python3):
+
+    /usr/bin/python3 -m unittest -v tests/test_kv_q8.py
+
+The q8 KV plane layout (see kv_blocks.inc):
+    row r at r * (kvwidth + kvwidth/32) bytes
+      +0        kvwidth int8 codes
+      +kvwidth  one fp16 scale per 32-value group (kvwidth/32 scales)
+"""
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+TESTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS_DIR))
+import sass_emu
+
+OBJ = TESTS_DIR.parent / "build/kernels.o"
+
+
+def q8_stride(kvwidth):
+    return kvwidth + (kvwidth >> 4)
+
+
+def q8_encode(rows_f32):
+    """rows_f32 [R, kvwidth] fp32 -> (codes int8 [R, kvwidth], scales fp16 [R, kvwidth/32])."""
+    r, w = rows_f32.shape
+    g = w // 32
+    assert g * 32 == w
+    grp = rows_f32.reshape(r, g, 32)
+    amax = np.max(np.abs(grp), axis=2)
+    scale = (amax / 127.0).astype(np.float16)
+    inv = np.where(amax > 0, 127.0 / amax, 0.0).astype(np.float32)
+    q = np.rint(grp * inv[:, :, None]).astype(np.int32)
+    q = np.clip(q, -127, 127).astype(np.int8)
+    return q.reshape(r, w), scale
+
+
+def q8_pack(codes, scales):
+    """Pack q8 rows into one plane buffer (row stride kvwidth + kvwidth/16)."""
+    r, w = codes.shape
+    stride = q8_stride(w)
+    buf = bytearray(r * stride)
+    for i in range(r):
+        base = i * stride
+        buf[base:base + w] = codes[i].tobytes()
+        buf[base + w:base + stride] = scales[i].astype(np.float16).tobytes()
+    return bytes(buf)
+
+
+def q8_dequant(codes, scales):
+    r, w = codes.shape
+    g = w // 32
+    out = codes.reshape(r, g, 32).astype(np.float32) * scales.astype(np.float32)[:, :, None]
+    return out.reshape(r, w)
+
+
+def attn_ref(q, k, v, gate, scale, last):
+    """Decode attention reference over rows 0..last inclusive."""
+    kk = k[:last + 1].astype(np.float32)
+    vv = v[:last + 1].astype(np.float32)
+    s = (kk @ q.astype(np.float32)) * scale
+    m = s.max()
+    p = np.exp(s - m)
+    o = (p[:, None] * vv).sum(axis=0) / p.sum()
+    return o * (1.0 / (1.0 + np.exp(-gate)))
+
+
+class AttnGateQ8Test(unittest.TestCase):
+    """k_attn_gate_{128,256}_q8 and the striped decode kernel against numpy."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not OBJ.exists():
+            raise unittest.SkipTest(f"build {OBJ} first (make in 00-engine/kernels/sm86/qwen35-moe)")
+        cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
+
+    def _run(self, name, hdim, rows, last, stripes=0, seed=7):
+        rng = np.random.default_rng(seed)
+        nhead, nkv, gqa_shift = 1, 1, 0
+        kvwidth = nkv * hdim
+        q = rng.normal(0, 1, hdim).astype(np.float32)
+        krows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        vrows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        gate = rng.normal(0, 1, hdim).astype(np.float32)
+        scale = 1.0 / np.sqrt(hdim)
+        kc, ks = q8_encode(krows)
+        vc, vs = q8_encode(vrows)
+        kbuf, vbuf = q8_pack(kc, ks), q8_pack(vc, vs)
+        kdeq, vdeq = q8_dequant(kc, ks), q8_dequant(vc, vs)
+
+        mem = sass_emu.Memory()
+        sq_va = mem.alloc(q.size * 4)
+        mem.put(sq_va, q)
+        k_va = mem.alloc(len(kbuf))
+        mem.write(k_va, kbuf)
+        v_va = mem.alloc(len(vbuf))
+        mem.write(v_va, vbuf)
+        state_va = mem.alloc(16)
+        mem.put(state_va, np.array([0, last, 0, 0], dtype=np.uint32))
+        sqkv_va = mem.alloc(2 * hdim * 4)
+        mem.put(sqkv_va, np.concatenate([q, gate]))
+        out_va = mem.alloc(hdim * 4)
+        mem.put(out_va, np.zeros(hdim, dtype=np.float32))
+        params = struct.pack("<QQQQQQIIIf", sq_va, k_va, v_va, sqkv_va, out_va, state_va,
+                             nhead, nkv, gqa_shift, float(scale))
+        if stripes:
+            arena_va = mem.alloc(32 * 1056)
+            mem.put(arena_va, np.zeros(32 * 1056 // 4, dtype=np.float32))
+            params += struct.pack("<Q", arena_va)
+            self.kernels.launch(name, (nhead, 1, stripes), 128, params, mem,
+                                shmem=0x1400, regs=64)
+            self.kernels.launch("k_attn_merge_stripes", (nhead, 1, 1), 256, params, mem,
+                                shmem=0x1400, regs=40)
+        else:
+            self.kernels.launch(name, (nhead, 1, 1), 128, params, mem,
+                                shmem=0x1400, regs=64)
+        got = mem.get(out_va, np.float32, hdim)
+        ref = attn_ref(q, kdeq, vdeq, gate, scale, last)
+        np.testing.assert_allclose(got, ref, rtol=1e-5, atol=1e-5)
+
+    def test_attn_gate_256_q8(self):
+        self._run("k_attn_gate_256_q8", 256, rows=4, last=3)
+
+    def test_attn_gate_128_q8(self):
+        self._run("k_attn_gate_128_q8", 128, rows=4, last=3)
+
+    def test_attn_gate_256_stripes_q8(self):
+        self._run("k_attn_gate_256_stripes_q8", 256, rows=40, last=39, stripes=8)
+
+
+if __name__ == "__main__":
+    unittest.main()
