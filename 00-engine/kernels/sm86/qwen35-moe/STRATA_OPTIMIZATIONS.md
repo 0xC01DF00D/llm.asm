@@ -75,6 +75,45 @@ into llm.asm.
   block); quantize in `QK_NORM_ROPE_KV`; dequant (or DP4A) in the
   attention kernels; relax the `host_qwen4.asm` guard to accept q8.
 
+#### Item 1 — design (implemented so far: flag + sizing, commit 82cc5f9)
+
+Layout per KV plane (one per attention layer, K then V), mirroring
+`strata/engine/src/kernels/cuda/kv_q8.cu` (int8 code, fp16 scale per
+64-value group = `KV_Q8_GROUP`):
+
+    row r (0..255)  at  r * (kvwidth + kvwidth/32) bytes
+      +0                       kvwidth int8 codes (one per element)
+      +kvwidth                 (kvwidth/64) fp16 scales
+
+  plane bytes = 256 * kvwidth * 33/32 = kvwidth * 264
+  (fp16: kvwidth * 512).  Already in `kv_blocks.inc` (kv_plane) and
+  `kv_cover.inc` (per-row bytes).
+
+Quantize (write side, `QK_NORM_ROPE_KV` in `kernels_decode.asm`):
+  per head hdim=256, thread tid (0..127) holds value `lo = tid` and
+  `hi = tid+128`; groups g = tid>>6 (lo) and g+2 (hi).
+  amax per 64-thread group:
+    S_FMAX_ABS_R + S_SHFL_BFLY (32-lane reduce) -> S_STS per warp,
+    S_BAR_SYNC, S_LDS both warp maxima, S_FMAX_R  (pattern already used
+    by the softmax reduce in the same macro)
+  scale = amax / 127 -> f16 (S_FMUL_I, S_F32_TO_F16_PACK, store scale with
+    S_STG_E_U16 at kvwidth + row*... + g*2)
+  code = S_F2I_S32_RN(x * (1/scale)) clamped (S_IMIN/S_IMAX) -> S_STG_E_U8
+  (S_STG_E_U8, S_F2I_S32_RN, S_IMIN_S32_I, S_MAX exist in
+  `dense/sass_sm86.inc`).  K and V (`qkr_v_copy`) both need the path;
+  V is a plain copy (no norm/rope) so its quantization is the simpler one.
+
+Dequantize (read side, attention kernels):
+  load 4 int8 codes (S_LDG_E or LDG_E_S8), S_I2F_S32 + S_FMUL_R by the
+  group scale -> S_F32_TO_F16_PACK before the HMMA (FLASH256 / QSA
+  subtile QK/PV macros in `kernels_attention.asm`), or quantize Q per
+  64-group and use S_IDP4A_S8 for Q·K.
+
+Guards to relax once the kernels exist:
+  - `main.asm` `.run:` `kv_q8` fatal guard
+  - `host_qwen4.asm:451` `kv_half == 1` requirement (accept q8)
+  - `host_graph.asm:6761-7080` kernel selection (kv_half checks)
+
 ### 2. KVA — approximate late-layer state for long cold prompts
 
 - Strata: `docs/KVA.md` (`STRATA_KVA=1`, opt-in, approximate).
