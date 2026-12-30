@@ -3815,19 +3815,19 @@ http_try_handle:
 %ifdef TBM_NCONN
     lea rsi,[k_dbg_tun]
     call http_buf_puts
-    mov qword [rsp+48],0
+    mov qword [rsp+64],0              ; [rsp+48] holds the Host string
 .dbg_tun_lp:
-    cmp qword [rsp+48],0
+    cmp qword [rsp+64],0
     je .dbg_tun_nc
     lea rsi,[k_dbg_comma]
     call http_buf_puts
 .dbg_tun_nc:
-    mov rcx,[rsp+48]
+    mov rcx,[rsp+64]
     lea rdx,[tbm_state]
     movzx eax,byte [rdx+rcx]
     call http_buf_u64
-    inc qword [rsp+48]
-    cmp qword [rsp+48],TBM_NCONN
+    inc qword [rsp+64]
+    cmp qword [rsp+64],TBM_NCONN
     jb .dbg_tun_lp
     lea rsi,[k_dbg_end_tun]
     call http_buf_puts
