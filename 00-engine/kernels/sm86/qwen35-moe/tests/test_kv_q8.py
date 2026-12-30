@@ -515,8 +515,9 @@ class KvWriteQ8Test(unittest.TestCase):
         Kf = np.frombuffer(kf[:kvwidth * 2], np.float16).astype(np.float32)
         Vf = np.frombuffer(vf[:kvwidth * 2], np.float16).astype(np.float32)
         np.testing.assert_array_equal(qq, qf)
-        np.testing.assert_allclose(self._deq(kq, kvwidth), Kf, rtol=2e-2, atol=2e-2)
-        np.testing.assert_allclose(self._deq(vq, kvwidth), Vf, rtol=2e-2, atol=2e-2)
+        for got, ref in ((self._deq(kq, kvwidth), Kf), (self._deq(vq, kvwidth), Vf)):
+            scale = float(np.max(np.abs(ref)))
+            self.assertLess(float(np.max(np.abs(got - ref))), 0.02 * scale)
 
     def test_write_q8_rope64(self):
         self._check(64)
