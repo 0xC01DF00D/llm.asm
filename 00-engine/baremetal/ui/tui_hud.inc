@@ -1804,26 +1804,42 @@ tui_hud_refresh_cards:
     call fb_text1x
 .done:
 %ifdef TUNNEL_BM
-    ; ---- Cloudflare tunnel connector status (serving / 4) ----
-    call tunnel_bm_serving_count
-    mov r12d,eax
-    lea rdi,[hud_str_buf]
-    add al,'0'
-    mov [rdi],al
-    mov byte [rdi+1],'/'
-    mov byte [rdi+2],'0'+TBM_NCONN
-    mov byte [rdi+3],0
+    ; ---- Cloudflare tunnel connector status ----
     mov edi,HUD_IN_X
     mov esi,746
     lea rdx,[k_hud_tun_lbl]
     mov ecx,[os_theme+TH_MUTED]
     mov r8d,[os_theme+TH_BG_PANEL]
     call fb_text1x
+    call tunnel_bm_serving_count
+    mov r12d,eax
+    lea rdi,[hud_str_buf]
+    lea r14,[rdi+48]
+    add al,'0'
+    mov [rdi],al
+    inc rdi
+    mov byte [rdi],'/'
+    inc rdi
+    mov byte [rdi],'0'+TBM_NCONN
+    inc rdi
     mov ecx,[os_theme+TH_MUTED]
+    cmp byte [net_up],0
+    je .tun_off
     cmp r12d,TBM_NCONN
-    jne .tun_col
+    jne .tun_part
     mov ecx,[os_theme+TH_TEAL]
-.tun_col:
+    lea rsi,[k_hud_tun_serving]
+    jmp .tun_suf
+.tun_part:
+    lea rsi,[k_hud_tun_conn]
+    jmp .tun_suf
+.tun_off:
+    lea rsi,[k_hud_tun_off]
+.tun_suf:
+    push rcx
+    call http_buf_puts
+    mov byte [rdi],0
+    pop rcx
     mov edi,866
     mov esi,746
     lea rdx,[hud_str_buf]

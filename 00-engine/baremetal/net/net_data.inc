@@ -25,6 +25,9 @@ c_net:           db `net`,0
 k_hud_net_lbl:   db `NET  : `,0
 k_hud_net_off:   db `OFFLINE (no NIC)`,0
 k_hud_tun_lbl:   db `TUN  : `,0
+k_hud_tun_serving: db ` serving`,0
+k_hud_tun_conn:    db ` connecting`,0
+k_hud_tun_off:     db ` offline`,0
 k_hud_net_p8080: db `:8080 [`,0
 k_hud_net_rb:    db `]`,0
 
