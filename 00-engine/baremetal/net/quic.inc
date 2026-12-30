@@ -171,6 +171,11 @@ struc QUIC_CTX
     ; misc
     .tls_flight_done: resd 1
     .server_done: resd 1
+    ; 1-RTT / application space
+    .app_ack_pending: resd 1
+    .app_rx_bitmap:   resq 1     ; bit0 = app_pn_rx_max acked
+    .rx_stream_id:    resd 1
+    .rx_stream_fin:   resd 1
     .agc:      resb 320   ; embedded AES-GCM context
 endstruc
 
@@ -445,14 +450,171 @@ quic_process_frames:
     ; ---- HANDSHAKE_DONE (0x1e): server signals done ----
     cmp rax,0x1e
     je .hs_done
-    ; ---- NEW_CONNECTION_ID / other: skip via varints (best effort) ----
-    ; For unknown frames with known layouts, skip. For now, treat any
-    ; unrecognized frame as a protocol error (scaled-down client).
+    ; ---- NEW_TOKEN (0x07): [token_len varint][token] ----
+    cmp rax,0x07
+    je .new_token
+    ; ---- STREAM frames 0x08..0x0f ----
+    cmp rax,0x08
+    jb .generic_varint_frame
+    cmp rax,0x0f
+    ja .generic_varint_frame
+    jmp .stream
+.generic_varint_frame:
+    ; Frames that consist only of varints (or fixed-size data) we can skip:
+    ;  0x10 MAX_DATA              [max]
+    ;  0x11 MAX_STREAM_DATA       [sid][max]
+    ;  0x12 MAX_STREAMS (bidi)    [max]
+    ;  0x13 MAX_STREAMS (uni)     [max]
+    ;  0x14 STREAM_DATA_BLOCKED   [sid][limit]
+    ;  0x15 DATA_BLOCKED          [limit]
+    ;  0x16/0x17 STREAMS_BLOCKED  [limit]
+    ;  0x19 RETIRE_CONNECTION_ID  [seq]
+    ;  0x1a/0x1b PATH_CHALLENGE / PATH_RESPONSE (8 bytes)
+    cmp rax,0x10
+    jb .unknown
+    cmp rax,0x11
+    je .skip2v
+    cmp rax,0x12
+    je .skip1v
+    cmp rax,0x13
+    je .skip1v
+    cmp rax,0x14
+    je .skip2v
+    cmp rax,0x15
+    je .skip1v
+    cmp rax,0x16
+    je .skip1v
+    cmp rax,0x17
+    je .skip1v
+    cmp rax,0x19
+    je .skip1v
+    cmp rax,0x1a
+    je .skip8
+    cmp rax,0x1b
+    je .skip8
+    cmp rax,0x18
+    je .skip_ncid
     jmp .unknown
+.skip1v:
+    mov rdi,r12
+    mov rsi,[rsp+8]
+    call quic_varint_dec
+    movzx eax,cl
+    add r12,rax
+    jmp .loop
+.skip2v:
+    mov rdi,r12
+    mov rsi,[rsp+8]
+    call quic_varint_dec
+    movzx eax,cl
+    add r12,rax
+    jmp .skip1v
+.skip8:
+    add r12,8
+    jmp .loop
+.new_token:
+    ; NEW_TOKEN: [token_len varint][token bytes]
+    mov rdi,r12
+    mov rsi,[rsp+8]
+    call quic_varint_dec
+    mov r13,rax                    ; token len
+    movzx eax,cl
+    add r12,rax
+    add r12,r13
+    jmp .loop
+.skip_ncid:
+    ; NEW_CONNECTION_ID: [seq varint][retire_prior_to varint][len byte][cid][16B reset token]
+    mov rdi,r12
+    mov rsi,[rsp+8]
+    call quic_varint_dec
+    movzx eax,cl
+    add r12,rax
+    mov rdi,r12
+    mov rsi,[rsp+8]
+    call quic_varint_dec
+    movzx eax,cl
+    add r12,rax
+    movzx eax,byte [r12]           ; CID length
+    inc r12
+    add r12,rax
+    add r12,16                     ; stateless reset token
+    jmp .loop
 .unknown:
     mov dword [rbx+QUIC_CTX.err],QUIC_E_PROTO
     xor eax,eax
     jmp .out
+.stream:
+    ; STREAM frame: [type][stream_id varint]([offset varint])([length varint])[data]
+    ; type bits: 0x04 = OFF present, 0x02 = LEN present, 0x01 = FIN
+    ; ---- stream_id ----
+    mov rdi,r12
+    mov rsi,[rsp+8]
+    call quic_varint_dec
+    mov [rsp+56],rax               ; stream id
+    movzx eax,cl
+    add r12,rax
+    ; ---- offset (optional) ----
+    mov rax,[rsp+16]
+    test al,0x04
+    jz .st_no_off
+    mov rdi,r12
+    mov rsi,[rsp+8]
+    call quic_varint_dec
+    mov [rsp+64],rax               ; offset
+    movzx eax,cl
+    add r12,rax
+    jmp .st_off_done
+.st_no_off:
+    mov qword [rsp+64],0
+.st_off_done:
+    ; ---- length (optional) ----
+    mov rax,[rsp+16]
+    test al,0x02
+    jz .st_no_len
+    mov rdi,r12
+    mov rsi,[rsp+8]
+    call quic_varint_dec
+    mov [rsp+72],rax               ; length
+    movzx eax,cl
+    add r12,rax
+    jmp .st_len_done
+.st_no_len:
+    mov rax,[rsp+8]
+    sub rax,r12
+    mov [rsp+72],rax
+.st_len_done:
+    ; ---- copy the data into stream_rx at the given offset ----
+    mov rax,[rsp+64]               ; offset
+    add rax,[rsp+72]               ; offset + len
+    cmp rax,16384
+    ja .st_skip                    ; too big: drop
+    ; dst = stream_rx + offset
+    lea rdi,[rbx+QUIC_CTX.stream_rx]
+    add rdi,[rsp+64]
+    mov rsi,r12                    ; src
+    mov rcx,[rsp+72]
+    mov r13,rcx                    ; save len (rep clobbers rcx)
+    rep movsb
+    add r12,r13                    ; advance frames cursor
+    ; track the max extent seen
+    mov rax,[rsp+64]
+    add rax,r13                    ; offset + len
+    cmp rax,[rbx+QUIC_CTX.stream_rx_len]
+    jbe .st_len_ok
+    mov [rbx+QUIC_CTX.stream_rx_len],rax
+.st_len_ok:
+    ; record stream id
+    mov eax,[rsp+56]
+    mov [rbx+QUIC_CTX.rx_stream_id],eax
+    ; FIN flag?
+    mov rax,[rsp+16]
+    test al,0x01
+    jz .loop
+    mov dword [rbx+QUIC_CTX.rx_stream_fin],1
+    jmp .loop
+.st_skip:
+    add r12,[rsp+72]
+    jmp .loop
 .close:
     ; Parse the close frame minimally: error_code(varint) frame_type(varint)
     ; reason_len(varint) reason. We just signal closed.
@@ -899,6 +1061,15 @@ quic_process_packet:
     test eax,eax
     jz .next_packet                ; decryption failed: skip this packet
     ; rdx = pn value, r9 = plaintext length
+    ; ---- Track the received PN for ACK generation (1-RTT space) ----
+    cmp qword [rsp+24],2
+    jne .no_pn_track
+    mov dword [rbx+QUIC_CTX.app_ack_pending],1
+    mov eax,edx
+    cmp eax,[rbx+QUIC_CTX.app_pn_rx_max]
+    jbe .no_pn_track
+    mov [rbx+QUIC_CTX.app_pn_rx_max],eax
+.no_pn_track:
     ; ---- Process the frames ----
     ; plaintext starts at packet_start + pn_offset + pn_len
     ; pn_len from the unprotected first byte
@@ -2190,5 +2361,430 @@ quic_build_initial:
     pop r12
     pop rbx
     ret
+
+
+; ---------------------------------------------------------------------------
+; quic_build_1rtt(rdi=ctx, rsi=out, rdx=cap, rcx=data, r8=data_len, r9=stream_id)
+;   -> rax = packet length (0 on error)
+; Build a 1-RTT (short-header) packet: optional ACK frame (if a packet was
+; received in the 1-RTT space) plus an optional STREAM frame with the given
+; data. Uses the application (app_tx) keys. Advances app_pn_tx.
+; ---------------------------------------------------------------------------
+; Stack layout (192 bytes):
+;   [rsp+0..55]   AGC_PARMS
+;   [rsp+56..67]  nonce (12B)
+;   [rsp+68..75]  pn_offset
+;   [rsp+76..83]  plaintext_len
+;   [rsp+84..91]  stream_id
+;   [rsp+92..99]  data ptr
+;   [rsp+100..107] data len
+quic_build_1rtt:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 192
+    mov rbx, rdi
+    mov r12, rsi                   ; out
+    mov r13, rdx                   ; cap
+    mov [rsp+92], rcx              ; data ptr
+    mov [rsp+100], r8              ; data len
+    mov [rsp+84], r9               ; stream id
+    ; ---- Short header: first byte 0x41 (form=0, fixed=1, pn_len=2) ----
+    mov byte [r12], 0x41
+    ; DCID = the server's connection ID (ctx.dcid)
+    movzx eax, byte [rbx+QUIC_CTX.dcid_len]
+    lea rdi,[r12+1]
+    lea rsi,[rbx+QUIC_CTX.dcid]
+    mov ecx,eax
+    rep movsb
+    mov r15,rdi                    ; cursor after the DCID
+    ; ---- Build frames in crypto_rx_init scratch ----
+    lea r14,[rbx+QUIC_CTX.crypto_rx_init]
+    ; ACK frame if a 1-RTT packet was received
+    cmp dword [rbx+QUIC_CTX.app_ack_pending],0
+    je .b1rtt_no_ack
+    mov byte [r14], QUIC_FR_ACK
+    inc r14
+    ; largest acknowledged = app_pn_rx_max
+    mov eax,[rbx+QUIC_CTX.app_pn_rx_max]
+    mov rdi,r14
+    mov rsi,rax
+    call quic_varint_enc
+    add r14,rax
+    ; ack delay = 0
+    mov byte [r14],0
+    inc r14
+    ; ack range count = 0
+    mov byte [r14],0
+    inc r14
+    ; first ack range = 0
+    mov byte [r14],0
+    inc r14
+.b1rtt_no_ack:
+    ; STREAM frame if data_len > 0
+    mov rax,[rsp+100]
+    test rax,rax
+    jz .b1rtt_no_stream
+    mov byte [r14],0x0a            ; STREAM, LEN bit set (no OFF, no FIN)
+    cmp qword [rbx+QUIC_CTX.stream_tx_offset],0
+    je .b1rtt_no_off
+    mov byte [r14],0x0e            ; STREAM with OFF+LEN
+.b1rtt_no_off:
+    inc r14
+    mov rdi,r14
+    mov rsi,[rsp+84]               ; stream id
+    call quic_varint_enc
+    add r14,rax
+    ; offset if nonzero
+    cmp qword [rbx+QUIC_CTX.stream_tx_offset],0
+    je .b1rtt_off_done
+    mov rdi,r14
+    mov rsi,[rbx+QUIC_CTX.stream_tx_offset]
+    call quic_varint_enc
+    add r14,rax
+.b1rtt_off_done:
+    mov rdi,r14
+    mov rsi,[rsp+100]              ; length
+    call quic_varint_enc
+    add r14,rax
+    mov rdi,r14
+    mov rsi,[rsp+92]
+    mov rcx,[rsp+100]
+    mov r13,rcx                    ; save len (rep clobbers rcx)
+    rep movsb
+    mov r14,rdi
+.b1rtt_no_stream:
+    ; plaintext_len = r14 - crypto_rx_init
+    mov rax,r14
+    sub rax,rbx
+    sub rax,QUIC_CTX.crypto_rx_init
+    mov [rsp+76],rax
+    test rax,rax
+    jz .b1rtt_fail
+    ; ---- Write the PN (2 bytes BE) ----
+    mov [rsp+68],r15
+    sub [rsp+68],r12               ; pn_offset
+    mov eax,[rbx+QUIC_CTX.app_pn_tx]
+    mov ecx,eax
+    shr ecx,8
+    mov [r15],cl
+    mov [r15+1],al
+    add r15,2
+    ; ---- AEAD encrypt with app_tx keys ----
+    lea rdi,[rbx+QUIC_CTX.agc]
+    lea rsi,[rbx+QUIC_CTX.app_tx_keys]
+    mov edx,128
+    call aesgcm_init
+    ; nonce = IV XOR BE64(pn)
+    lea rdi,[rsp+56]
+    lea rsi,[rbx+QUIC_CTX.app_tx_keys+16]
+    mov ecx,12
+    rep movsb
+    mov eax,[rbx+QUIC_CTX.app_pn_tx]
+    mov r8d,eax
+    bswap r8
+    xor [rsp+56+4],r8
+    ; AGC_PARMS at [rsp+0]
+    mov rax,r12
+    add rax,[rsp+68]
+    add rax,2                      ; dst = out + pn_offset + pn_len
+    mov [rsp+0],rax
+    lea rax,[rbx+QUIC_CTX.crypto_rx_init]
+    mov [rsp+8],rax                ; src = frames
+    mov rax,[rsp+76]
+    mov [rsp+16],rax               ; len = plaintext_len
+    lea rax,[rsp+56]
+    mov [rsp+24],rax               ; nonce
+    mov [rsp+32],r12               ; aad = out (header incl PN)
+    mov rax,[rsp+68]
+    add rax,2
+    mov [rsp+40],rax               ; aad_len = pn_offset + 2
+    mov rax,r12
+    add rax,[rsp+68]
+    add rax,2
+    add rax,[rsp+76]
+    mov [rsp+48],rax               ; tag
+    lea rdi,[rbx+QUIC_CTX.agc]
+    lea rsi,[rsp+0]
+    call aesgcm_encrypt
+    test eax,eax
+    jz .b1rtt_fail
+    ; ---- Header protection (short header) ----
+    lea rdi,[rbx+QUIC_CTX.agc]
+    lea rsi,[rbx+QUIC_CTX.app_tx_keys+28]
+    mov edx,128
+    call aesgcm_init
+    mov rdi,rbx
+    add rdi,QUIC_CTX.agc
+    mov rsi,r12
+    mov rdx,[rsp+68]
+    mov ecx,2                      ; pn_len = 2
+    call quic_apply_hp
+    ; ---- Total length: pn_offset + 2 (PN) + plaintext_len + 16 (tag) ----
+    mov rax,[rsp+68]
+    add rax,2
+    add rax,[rsp+76]
+    add rax,16
+    mov r13,rax                    ; save the total length
+    ; ---- Advance PN, clear the ACK flag, advance stream offset ----
+    inc dword [rbx+QUIC_CTX.app_pn_tx]
+    mov dword [rbx+QUIC_CTX.app_ack_pending],0
+    mov rax,[rsp+100]
+    add [rbx+QUIC_CTX.stream_tx_offset],rax
+    mov rax,r13
+    jmp .b1rtt_out
+.b1rtt_fail:
+    xor eax,eax
+.b1rtt_out:
+    add rsp, 192
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+
+; ---------------------------------------------------------------------------
+; quic_capnp_register_call(rdi=out, rsi=accountTag, edx=tagLen,
+;                          rcx=secret32, r8=tunnelId16, r9d=connIndex)
+;   -> rax = total capnp message bytes (0 on error)
+; Builds a capnp RPC Call message for RegistrationServer.registerConnection
+; (interface 0xf71695ec7fe85497, method 0) on capability 0, questionId 1.
+; Single segment; layout:
+;   w0  root ptr -> Message (ds=1,ps=1) @w1
+;   w1  Message data: discriminant 2 (call)
+;   w2  Message ptr0 -> Call (ds=3,ps=3) @w3
+;   w3  Call data: questionId=1, methodId=0, sendResultsTo=0
+;   w4  Call data: interfaceId
+;   w5  Call data: 0
+;   w6  Call ptr0 -> MessageTarget @w9
+;   w7  Call ptr1 -> Payload @w11
+;   w8  Call ptr2 = 0
+;   w9  MessageTarget data (importedCap=0, which=0)
+;   w10 MessageTarget ptr0 = 0
+;   w11 Payload ptr0 -> Params @w13
+;   w12 Payload ptr1 (capTable) = 0
+;   w13 Params data: connIndex at byte 0
+;   w14 Params ptr0 -> TunnelAuth @w17
+;   w15 Params ptr1 -> tunnelId Data
+;   w16 Params ptr2 -> ConnectionOptions @w19
+;   w17 TunnelAuth ptr0 -> accountTag Text
+;   w18 TunnelAuth ptr1 -> tunnelSecret Data
+;   w19 ConnectionOptions data: 0
+;   w20 ConnectionOptions ptr0 -> ClientInfo @w22
+;   w21 ConnectionOptions ptr1 -> originLocalIp Data
+;   w22 ClientInfo ptr0 -> clientId Data
+;   w23 ClientInfo ptr1 (features) = 0
+;   w24 ClientInfo ptr2 -> version Text
+;   w25 ClientInfo ptr3 -> arch Text
+;   w26.. data blobs
+; ---------------------------------------------------------------------------
+quic_capnp_register_call:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 80
+    ; [rsp+0]  accountTag ptr
+    ; [rsp+8]  accountTag len
+    ; [rsp+16] secret ptr
+    ; [rsp+24] tunnelId ptr
+    ; [rsp+32] connIndex
+    mov r12, rdi
+    mov [rsp+0], rsi
+    mov [rsp+8], rdx
+    mov [rsp+16], rcx
+    mov [rsp+24], r8
+    mov [rsp+32], r9
+    ; segment base
+    lea rbx, [r12+8]
+    ; zero the struct area (words 0..25 = 208 bytes)
+    mov rdi, rbx
+    xor eax, eax
+    mov ecx, 26*8
+    rep stosb
+    ; ---- struct pointers/data ----
+    ; w0 root -> Message @w1: off=0 ds=1 ps=1
+    mov rax, 0x0001000100000000
+    mov [rbx+0], rax
+    ; w1 Message discriminant = 2 (call)
+    mov qword [rbx+8], 2
+    ; w2 Message ptr0 -> Call @w3: off=0 ds=3 ps=3
+    mov rax, 0x0003000300000000
+    mov [rbx+16], rax
+    ; w3 Call data0: questionId=1
+    mov qword [rbx+24], 1
+    ; w4 Call data1: interfaceId = RegistrationServer
+    mov rax, 0xf71695ec7fe85497
+    mov [rbx+32], rax
+    ; w6 Call ptr0 -> MessageTarget @w9: off = 9-(6+1) = 2, ds=1, ps=1
+    mov rax, (2<<2) | (1<<32) | (1<<48)
+    mov [rbx+48], rax
+    ; w7 Call ptr1 -> Payload @w11: off = 11-(7+1) = 3, ds=0, ps=2
+    mov rax, (3<<2) | (2<<48)
+    mov [rbx+56], rax
+    ; w11 Payload ptr0 -> Params @w13: off = 13-(11+1) = 1, ds=1, ps=3
+    mov rax, (1<<2) | (1<<32) | (3<<48)
+    mov [rbx+88], rax
+    ; w13 Params data: connIndex at byte 0
+    mov rax, [rsp+32]
+    mov [rbx+104], al
+    ; w14 Params ptr0 -> TunnelAuth @w17: off = 17-(14+1) = 2, ds=0, ps=2
+    mov rax, (2<<2) | (2<<48)
+    mov [rbx+112], rax
+    ; w16 Params ptr2 -> ConnectionOptions @w19: off = 19-(16+1) = 2, ds=1, ps=2
+    mov rax, (2<<2) | (1<<32) | (2<<48)
+    mov [rbx+128], rax
+    ; w20 ConnectionOptions ptr0 -> ClientInfo @w22: off = 22-(20+1) = 1, ds=0, ps=4
+    mov rax, (1<<2) | (4<<48)
+    mov [rbx+160], rax
+    ; ---- data blobs starting at word 26 ----
+    mov r13, 26
+    ; --- tunnelId Data (16 bytes) at w15 ---
+    mov rax, r13
+    sub rax, 16                    ; off = r13 - (15+1)
+    shl rax, 2
+    or rax, 1
+    mov rcx, (2<<32) | (16<<35)
+    or rax, rcx
+    mov [rbx+120], rax
+    mov rdi, rbx
+    mov rax, r13
+    shl rax, 3
+    add rdi, rax
+    mov rsi, [rsp+24]
+    mov ecx, 16
+    rep movsb
+    add r13, 2
+    ; --- accountTag Text (len+1 bytes) at w17 ---
+    mov r14, [rsp+8]               ; tag len
+    inc r14                        ; + NUL
+    mov rax, r13
+    sub rax, 18                    ; off = r13 - (17+1)
+    shl rax, 2
+    or rax, 1
+    mov rcx, r14
+    shl rcx, 35
+    or rax, rcx
+    mov rcx, 2<<32
+    or rax, rcx
+    mov [rbx+136], rax             ; w17 = 136
+    mov rdi, rbx
+    mov rax, r13
+    shl rax, 3
+    add rdi, rax
+    mov rsi, [rsp+0]
+    mov rcx, r14
+    dec rcx                        ; copy the text without the NUL
+    rep movsb
+    mov byte [rdi], 0              ; NUL terminator
+    inc rdi
+    ; advance r13 by ceil(r14/8) words
+    lea rax, [r14+7]
+    shr rax, 3
+    add r13, rax
+    ; --- tunnelSecret Data (32 bytes) at w18 ---
+    mov rax, r13
+    sub rax, 19                    ; off = r13 - (18+1)
+    shl rax, 2
+    or rax, 1
+    mov rcx, (2<<32) | (32<<35)
+    or rax, rcx
+    mov [rbx+144], rax             ; w18 = 144
+    mov rdi, rbx
+    mov rax, r13
+    shl rax, 3
+    add rdi, rax
+    mov rsi, [rsp+16]
+    mov ecx, 32
+    rep movsb
+    add r13, 4
+    ; --- clientId Data (16 bytes) at w22 ---
+    mov rax, r13
+    sub rax, 23                    ; off = r13 - (22+1)
+    shl rax, 2
+    or rax, 1
+    mov rcx, (2<<32) | (16<<35)
+    or rax, rcx
+    mov [rbx+176], rax             ; w22 = 176
+    mov rdi, rbx
+    mov rax, r13
+    shl rax, 3
+    add rdi, rax
+    mov rsi, [rsp+24]              ; reuse tunnelId bytes as clientId
+    mov ecx, 16
+    rep movsb
+    add r13, 2
+    ; --- originLocalIp Data (4 bytes) at w21 ---
+    mov rax, r13
+    sub rax, 22                    ; off = r13 - (21+1)
+    shl rax, 2
+    or rax, 1
+    mov rcx, (2<<32) | (4<<35)
+    or rax, rcx
+    mov [rbx+168], rax             ; w21 = 168
+    mov rdi, rbx
+    mov rax, r13
+    shl rax, 3
+    add rdi, rax
+    mov dword [rdi], 0x0100007f    ; 127.0.0.1 (little-endian bytes 7f 00 00 01)
+    add r13, 1
+    ; --- version Text "2024.0.0" at w24 ---
+    mov rax, r13
+    sub rax, 25                    ; off = r13 - (24+1)
+    shl rax, 2
+    or rax, 1
+    mov rcx, (2<<32) | (9<<35)     ; 8 chars + NUL = 9
+    or rax, rcx
+    mov [rbx+192], rax             ; w24 = 192
+    mov rdi, rbx
+    mov rax, r13
+    shl rax, 3
+    add rdi, rax
+    lea rsi, [capnp_ver_str]
+    mov ecx, 9
+    rep movsb
+    add r13, 2
+    ; --- arch Text "linux_amd64" at w25 ---
+    mov rax, r13
+    sub rax, 26                    ; off = r13 - (25+1)
+    shl rax, 2
+    or rax, 1
+    mov rcx, (2<<32) | (12<<35)    ; 11 chars + NUL = 12
+    or rax, rcx
+    mov [rbx+200], rax             ; w25 = 200
+    mov rdi, rbx
+    mov rax, r13
+    shl rax, 3
+    add rdi, rax
+    lea rsi, [capnp_arch_str]
+    mov ecx, 12
+    rep movsb
+    add r13, 2
+    ; ---- header: segments-1 = 0, size = r13 words ----
+    mov dword [r12+0], 0
+    mov rax, r13
+    mov [r12+4], eax
+    ; total bytes = 8 + r13*8
+    mov rax, r13
+    shl rax, 3
+    add rax, 8
+    jmp .out
+.out:
+    add rsp, 80
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+align 8, db 0
+capnp_ver_str:  db "2024.0.0", 0
+capnp_arch_str: db "linux_amd64", 0
 
 %endif ; QUIC_CLIENT
