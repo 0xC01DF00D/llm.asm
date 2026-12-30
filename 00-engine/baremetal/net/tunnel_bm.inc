@@ -926,12 +926,15 @@ tbm_proxy:
     lea rdi,[tbm_host_hdr]
     mov esi,6
     call tbm_put
-    mov rdi,[rsp+40]
-    mov rsi,[rsp+48]
-    test rdi,rdi
-    jz .no_host
-    call tbm_put
-.no_host:
+    ; http_try_handle requires Host == "<net_ip>:8080" (its DNS-rebinding
+    ; check); the tunnel's own Host (asmtest.phurtivus.com) would be a 400.
+    mov rdi,[tbm_wptr]
+    mov esi,[net_ip]
+    call net_fmt_ip
+    mov dword [rax],':808'
+    mov word [rax+4],'0'
+    add rax,5
+    mov [tbm_wptr],rax
     lea rdi,[tbm_crlf]
     mov esi,2
     call tbm_put
@@ -974,9 +977,6 @@ tbm_proxy:
 .no_auth:
     lea rdi,[tbm_conn_close]
     mov esi,19
-    call tbm_put
-    lea rdi,[tbm_crlf]
-    mov esi,2
     call tbm_put
     lea rdi,[tbm_crlf]
     mov esi,2

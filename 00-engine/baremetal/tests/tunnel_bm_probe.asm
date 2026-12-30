@@ -28,6 +28,7 @@ sha256_pad: times 128 db 0
 ; stubs
 ; ---------------------------------------------------------------------------
 net_up: db 1
+net_ip: dd 0x7f000001
 
 ; net_udp_send(edi=dst_ip, esi=src_port, edx=dst_port, rcx=payload, r8d=len, r9)
 ; appends to a 16-slot tx queue (idx@0, len@8, data@16)
@@ -61,6 +62,13 @@ net_udp_send:
 
 net_now_ms:
     mov rax,[fake_ms]
+    ret
+
+; net_fmt_ip(rdi=dst, esi=ip) -> rax = end ptr  (stub: "10.0.0.2")
+net_fmt_ip:
+    mov dword [rdi],0x302e3031
+    mov dword [rdi+4],0x322e302e
+    lea rax,[rdi+8]
     ret
 
 ; http_try_handle(rdi=fake tcb) - canned response through tbm_capture_send

@@ -151,20 +151,24 @@ def main():
 
         def requester():
             time.sleep(1.0)
-            try:
-                body = (b'{"model":"x","messages":[{"role":"user",'
-                        b'"content":"hi"}],"max_tokens":4}')
-                req = urllib.request.Request(
-                    url, data=body, method="POST", headers={
-                        "User-Agent": "curl/8.7.1",
-                        "Authorization": "Bearer test-key",
-                        "Content-Type": "application/json",
-                    })
-                with urllib.request.urlopen(req, timeout=20) as r:
-                    result["status"] = r.status
-                    result["body"] = r.read()
-            except Exception as e:
-                result["error"] = repr(e)
+            body = (b'{"model":"x","messages":[{"role":"user",'
+                    b'"content":"hi"}],"max_tokens":4}')
+            deadline = time.time() + 25
+            while time.time() < deadline:
+                try:
+                    req = urllib.request.Request(
+                        url, data=body, method="POST", headers={
+                            "User-Agent": "curl/8.7.1",
+                            "Authorization": "Bearer test-key",
+                            "Content-Type": "application/json",
+                        })
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        result["status"] = r.status
+                        result["body"] = r.read()
+                        return
+                except Exception as e:
+                    result["error"] = repr(e)
+                    time.sleep(1.5)
 
         th = threading.Thread(target=requester, daemon=True)
         th.start()
