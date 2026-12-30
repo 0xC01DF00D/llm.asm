@@ -425,10 +425,20 @@ graph_init:
     mov rax,[hdim]
     imul rax,[nkv]
     mov [kvwidth],rax
+    cmp byte [kv_q8],0
+    je .kv_bytes_std
+    ; int8 KV: max_seq * (kvwidth + kvwidth/16) bytes (codes + fp16 group scales)
+    mov rcx,rax
+    shr rcx,4
+    add rax,rcx
+    imul rax,[max_seq]
+    jmp .kv_bytes_done
+.kv_bytes_std:
     imul rax,[max_seq]
     shl rax,2
     mov cl,[kv_half]
     shr rax,cl
+.kv_bytes_done:
     mov [kv_bytes],rax
     mov rax,[hkey]
     lea rcx,[rax-1]
@@ -6813,6 +6823,8 @@ emit_one_layer:
 %ifdef Q4_BATCH_WIDE
     cmp byte [body_baking],0
     je .fa_serial_qk
+    cmp byte [kv_q8],0
+    jne .fa_serial_qk                ; q8 KV uses k_qk_norm_rope_kv_q8
     mov dword [args+0x6c],1          ; independent decode rows use the B=1 RMS order
     call wide_attn_plan
     OP_EX k_qk_rope_wide,rsi,128,50,1024
@@ -6937,6 +6949,11 @@ emit_one_layer:
     mov dword [k_prefetch],12288
     mov rsi,[nkv]
     mov edi,k_flash256_qsa_gqa8
+    cmp byte [kv_q8],0
+    je .fa_qsa_gqa8_ld
+    mov edi,k_flash256_qsa_gqa8_q8
+    mov dword [k_regs],248
+.fa_qsa_gqa8_ld:
     call launch_ex
     mov dword [k_smem_cfg],9
     jmp .fa_wo
@@ -6958,6 +6975,11 @@ emit_one_layer:
     mov dword [k_prefetch],12288
     mov rsi,[nhead]
     mov edi,k_flash256_qsa
+    cmp byte [kv_q8],0
+    je .fa_qsa_1w_ld
+    mov edi,k_flash256_qsa_q8
+    mov dword [k_regs],248
+.fa_qsa_1w_ld:
     call launch_ex
     jmp .fa_wo
 .fa_qsa_sparse:
@@ -6991,6 +7013,11 @@ emit_one_layer:
     mov dword [k_prefetch],12288
     mov rsi,[nkv]
     mov edi,k_flash256_qsa_sparse_gqa8
+    cmp byte [kv_q8],0
+    je .fa_qsa_sgqa8_ld
+    mov edi,k_flash256_qsa_sparse_gqa8_q8
+    mov dword [k_regs],248
+.fa_qsa_sgqa8_ld:
     call launch_ex
     mov dword [k_smem_cfg],9
     jmp .fa_wo
@@ -7012,6 +7039,11 @@ emit_one_layer:
     mov dword [k_prefetch],12288
     mov rsi,[nhead]
     mov edi,k_flash256_qsa_sparse
+    cmp byte [kv_q8],0
+    je .fa_qsa_s1w_ld
+    mov edi,k_flash256_qsa_sparse_q8
+    mov dword [k_regs],248
+.fa_qsa_s1w_ld:
     call launch_ex
     jmp .fa_wo
 .fa_prefill_legacy:
@@ -7044,6 +7076,10 @@ emit_one_layer:
     mov dword [k_regs],224
     mov dword [k_shmem],2048
     mov edi,k_flash256_half
+    cmp byte [kv_q8],0
+    je .fa_pf_flash_ld
+    mov edi,k_flash256_q8
+.fa_pf_flash_ld:
 %ifdef SASS_SM120
 %ifndef NO_P22_FLASH_PF
     mov edi,k_flash256_half_pf      ; P22: next K/V tile loaded during this one
@@ -7067,6 +7103,11 @@ emit_one_layer:
     mov eax,k_attn_gate_256_prefill_half
     cmp byte [kv_half],0
     cmovne edi,eax
+    cmp byte [kv_q8],0
+    je .fa_simt_ld
+    mov edi,k_attn_gate_256_prefill_q8
+    mov dword [k_regs],144
+.fa_simt_ld:
     call launch_ex
     jmp .fa_wo
 
@@ -7109,9 +7150,18 @@ emit_one_layer:
     mov dword [k_prefetch],12288
     mov edi,k_flash256_dec_gqa8
     cmp byte [q4_step_sparse],0
-    je .fa_dec_go
+    je .fa_dec_q8_sel
     ARG64_AT 0x48,[s_idx_topk]
     mov edi,k_flash256_dec_gqa8_sparse
+.fa_dec_q8_sel:
+    cmp byte [kv_q8],0
+    je .fa_dec_go
+    mov edi,k_flash256_dec_gqa8_q8
+    cmp byte [q4_step_sparse],0
+    je .fa_dec_q8_regs
+    mov edi,k_flash256_dec_gqa8_sparse_q8
+.fa_dec_q8_regs:
+    mov dword [k_regs],248
 .fa_dec_go:
     mov rsi,[nkv]
     call launch_ex
@@ -7171,7 +7221,12 @@ emit_one_layer:
     mov eax,[batch]
     mov [grid_y],eax
     mov dword [grid_z],8
+    cmp byte [kv_q8],0
+    jne .fa_stripes_q8
     OP_EX k_attn_gate_256_stripes,[nhead],128,56,1024
+    jmp .fa_merge
+.fa_stripes_q8:
+    OP_EX k_attn_gate_256_stripes_q8,[nhead],128,64,1024
 .fa_merge:
     mov eax,[batch]
     mov [grid_y],eax
@@ -7263,6 +7318,13 @@ emit_one_layer:
 .fa_launch_attn:
     cmp byte [kv_half],0
     cmovne edi,eax
+    cmp byte [kv_q8],0
+    je .fa_launch_attn_go
+    mov edi,k_attn_gate_256_q8
+    mov eax,k_attn_gate_128_q8
+    cmp qword [hdim],128
+    cmove edi,eax
+.fa_launch_attn_go:
     mov dword [k_block_x],128
     mov dword [k_regs],64
     mov dword [k_shmem],0x1400

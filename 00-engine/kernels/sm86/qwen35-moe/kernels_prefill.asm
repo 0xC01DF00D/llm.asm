@@ -2558,6 +2558,11 @@ KERNEL k_moe_bucket_p3_scatter
 %endmacro
 
 %macro ATTN_GATE_PREFILL 2
+%ifdef KV_Q8_KERNEL
+ %ifdef Q4_BLOCKS
+  %error "KV_Q8_KERNEL: ATTN_GATE_PREFILL does not support Q4_BLOCKS"
+ %endif
+%endif
 KERNEL %1
     S_S2R               R0, SR_TID_X,   CTRL_WR(0, 1)
     S_S2R               R2, SR_CTAID_X, CTRL_WR(1, 1)         ; q_h
@@ -2651,7 +2656,14 @@ KERNEL %1
     S_IADD3_R           R9,  R12, R23, RZ, CTRL_ALU(1)        ; t_end = q_max0 + delta
 
     ; Setup k_ptr (R4:R5), v_ptr (R6:R7), kv_tok_bytes (R10 = nkv * 1024), t (R8 = 0)
+%ifdef KV_Q8_KERNEL
+    S_SHL_I             R10, R10, 8, CTRL_ALU(1)              ; kvwidth = nkv * 256
+    S_MOV_R             140, R10, CTRL_ALU(1)                 ; keep kvwidth
+    S_SHF_R_U32_I       R124, R10, 4, CTRL_ALU(1)
+    S_IADD3_R           R10, R10, R124, RZ, CTRL_ALU(6)       ; q8 row stride
+%else
     S_SHL_I             R10, R10, (8 + %2 / 2), CTRL_ALU(1)             ; nkv * 256 * 4
+%endif
     S_MOV_C0            R4, 0x168, CTRL_WAIT(32, 1)           ; k_cache_va (wait Q rd bar 5)
     S_MOV_C0            R5, 0x16c, CTRL_ALU(1)
     S_MOV_C0            R6, 0x170, CTRL_ALU(1)                ; v_cache_va
@@ -2660,8 +2672,19 @@ KERNEL %1
 %ifdef Q4_BLOCKS
     S_MOV_R             R119, R22, CTRL_ALU(1)                ; lane offset in each plane
 %else
+ %ifdef KV_Q8_KERNEL
+    ; R124 = scale byte delta from the code pointer:
+    ;   kvwidth + (head>>5)*2 - head   (R140 = kvwidth)
+    S_SHF_R_U32_I       R124, R22, 5, CTRL_ALU(1)
+    S_SHL_I             R124, R124, 1, CTRL_ALU(6)
+    S_IADD3_R           R124, 140, R124, RZ, CTRL_ALU(6)
+    S_ISUB_R            R124, R124, R22, CTRL_ALU(6)
+    S_IMAD_WIDE_U32_I   R4, R22, 1, R4, CTRL_ALU(1)
+    S_IMAD_WIDE_U32_I   R6, R22, 1, R6, CTRL_ALU(1)
+ %else
     S_IMAD_WIDE_U32_I   R4, R22, %2, R4, CTRL_ALU(1)
     S_IMAD_WIDE_U32_I   R6, R22, %2, R6, CTRL_ALU(1)
+ %endif
 %endif
     S_MOV_I             R8, 0, CTRL_ALU(6)                    ; t = 0
     S_NOP               CTRL_WAIT(16, 1)                      ; wait Q0..Q3 load (bar 4)
@@ -2683,20 +2706,89 @@ KERNEL %1
 .apf_mapped:
 %endif
     ; Load K[t] (bar 1) and V[t] (bar 2) ONCE for all 4 queries!
+%ifdef KV_Q8_KERNEL
+    S_IMAD_WIDE_U32_I   R126, R124, 1, R4, CTRL_ALU(1)        ; K scale base (126:127)
+    S_IMAD_WIDE_U32_I   128, R124, 1, R6, CTRL_ALU(1)        ; V scale base (128:129)
+    S_LDG_E             134, R4, 0,   CTRL_WR_RD_WAIT(1, 0, 0, 1)
+    S_LDG_E_U16         130, R126, 0, CTRL_WR_RD_WAIT(1, 0, 0, 1)
+    S_LDG_E             135, R4, 128, CTRL_WR_RD_WAIT(1, 0, 0, 1)
+    S_LDG_E_U16         131, R126, 8, CTRL_WR_RD_WAIT(1, 0, 0, 1)
+    S_LDG_E             136, R6, 0,   CTRL_WR_RD_WAIT(2, 0, 0, 1)
+    S_LDG_E_U16         132, 128, 0, CTRL_WR_RD_WAIT(2, 0, 0, 1)
+    S_LDG_E             137, R6, 128, CTRL_WR_RD_WAIT(2, 0, 0, 1)
+    S_LDG_E_U16         133, 128, 8, CTRL_WR_RD_WAIT(2, 0, 0, 4)
+%else
     KV_LOAD4            R16, R4, 0,   CTRL_WR_RD_WAIT(1, 0, 0, 1), %2
     KV_LOAD4            R20, R4, 512, CTRL_WR_RD_WAIT(1, 0, 0, 1), %2
     KV_LOAD4            R24, R6, 0,   CTRL_WR_RD_WAIT(2, 0, 0, 1), %2
     KV_LOAD4            R28, R6, 512, CTRL_WR_RD_WAIT(2, 0, 0, 4), %2
+%endif
 
     S_IMAD_WIDE_U32_R   R4, R15, R10, R4, CTRL_WAIT(1, 1)     ; k_ptr += kv_tok_bytes (wait rd bar 0)
     S_IMAD_WIDE_U32_R   R6, R15, R10, R6, CTRL_ALU(1)         ; v_ptr += kv_tok_bytes
     S_ISETP_U32_R       CMP_LE, P2, R8, R12, CTRL_ALU(1)      ; P2 = (t <= q_max0) (warp-uniform!)
 
+%ifdef KV_Q8_KERNEL
+    ; K dequant (bar 1 = mask 2) and V dequant (bar 2 = mask 4)
+    S_F16_TO_F32_H0     138, 130, CTRL_WAIT(2, 1)
+    S_F16_TO_F32_H0     139, 131, CTRL_ALU(1)
+    S_PRMT_I            R16, 134, 0x8880, RZ, CTRL_ALU(1)
+    S_I2F_S32           R16, R16, CTRL_ALU(1)
+    S_FMUL_R            R16, R16, 138, CTRL_ALU(1)
+    S_PRMT_I            R17, 134, 0x9991, RZ, CTRL_ALU(1)
+    S_I2F_S32           R17, R17, CTRL_ALU(1)
+    S_FMUL_R            R17, R17, 138, CTRL_ALU(1)
+    S_PRMT_I            R18, 134, 0xaaa2, RZ, CTRL_ALU(1)
+    S_I2F_S32           R18, R18, CTRL_ALU(1)
+    S_FMUL_R            R18, R18, 138, CTRL_ALU(1)
+    S_PRMT_I            R19, 134, 0xbbb3, RZ, CTRL_ALU(1)
+    S_I2F_S32           R19, R19, CTRL_ALU(1)
+    S_FMUL_R            R19, R19, 138, CTRL_ALU(1)
+    S_PRMT_I            R20, 135, 0x8880, RZ, CTRL_ALU(1)
+    S_I2F_S32           R20, R20, CTRL_ALU(1)
+    S_FMUL_R            R20, R20, 139, CTRL_ALU(1)
+    S_PRMT_I            R21, 135, 0x9991, RZ, CTRL_ALU(1)
+    S_I2F_S32           R21, R21, CTRL_ALU(1)
+    S_FMUL_R            R21, R21, 139, CTRL_ALU(1)
+    S_PRMT_I            R22, 135, 0xaaa2, RZ, CTRL_ALU(1)
+    S_I2F_S32           R22, R22, CTRL_ALU(1)
+    S_FMUL_R            R22, R22, 139, CTRL_ALU(1)
+    S_PRMT_I            R23, 135, 0xbbb3, RZ, CTRL_ALU(1)
+    S_I2F_S32           R23, R23, CTRL_ALU(1)
+    S_FMUL_R            R23, R23, 139, CTRL_ALU(1)
+    S_F16_TO_F32_H0     138, 132, CTRL_WAIT(4, 1)
+    S_F16_TO_F32_H0     139, 133, CTRL_ALU(1)
+    S_PRMT_I            R24, 136, 0x8880, RZ, CTRL_ALU(1)
+    S_I2F_S32           R24, R24, CTRL_ALU(1)
+    S_FMUL_R            R24, R24, 138, CTRL_ALU(1)
+    S_PRMT_I            R25, 136, 0x9991, RZ, CTRL_ALU(1)
+    S_I2F_S32           R25, R25, CTRL_ALU(1)
+    S_FMUL_R            R25, R25, 138, CTRL_ALU(1)
+    S_PRMT_I            R26, 136, 0xaaa2, RZ, CTRL_ALU(1)
+    S_I2F_S32           R26, R26, CTRL_ALU(1)
+    S_FMUL_R            R26, R26, 138, CTRL_ALU(1)
+    S_PRMT_I            R27, 136, 0xbbb3, RZ, CTRL_ALU(1)
+    S_I2F_S32           R27, R27, CTRL_ALU(1)
+    S_FMUL_R            R27, R27, 138, CTRL_ALU(1)
+    S_PRMT_I            R28, 137, 0x8880, RZ, CTRL_ALU(1)
+    S_I2F_S32           R28, R28, CTRL_ALU(1)
+    S_FMUL_R            R28, R28, 139, CTRL_ALU(1)
+    S_PRMT_I            R29, 137, 0x9991, RZ, CTRL_ALU(1)
+    S_I2F_S32           R29, R29, CTRL_ALU(1)
+    S_FMUL_R            R29, R29, 139, CTRL_ALU(1)
+    S_PRMT_I            R30, 137, 0xaaa2, RZ, CTRL_ALU(1)
+    S_I2F_S32           R30, R30, CTRL_ALU(1)
+    S_FMUL_R            R30, R30, 139, CTRL_ALU(1)
+    S_PRMT_I            R31, 137, 0xbbb3, RZ, CTRL_ALU(1)
+    S_I2F_S32           R31, R31, CTRL_ALU(1)
+    S_FMUL_R            R31, R31, 139, CTRL_ALU(1)
+%else
 %if %2 == 2
     KV_EXPAND4 R16, 2
     KV_EXPAND4 R20, 0
     KV_EXPAND4 R24, 4
     KV_EXPAND4 R28, 0
+%endif
 %endif
     ; 4-way interleaved s0..s3 = dot(Q0..Q3, K[t]) (wait bar 1 = mask 2, ZERO pipeline bubbles!)
     S_FMUL_R            R104, R32, R16, CTRL_WAIT(2, 1)
@@ -2824,6 +2916,9 @@ KERNEL %1
 %endmacro
 ATTN_GATE_PREFILL k_attn_gate_256_prefill, 4
 ATTN_GATE_PREFILL k_attn_gate_256_prefill_half, 2
+%define KV_Q8_KERNEL
+ATTN_GATE_PREFILL k_attn_gate_256_prefill_q8, 2
+%undef KV_Q8_KERNEL
 
 ; Convert a GGUF Q8_0 matrix to byte and scale planes within each row.
 KERNEL k_q8_planar

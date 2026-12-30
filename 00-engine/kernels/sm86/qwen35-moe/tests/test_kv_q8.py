@@ -293,5 +293,113 @@ class QsaGqa8Q8Test(unittest.TestCase):
         np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
 
 
+class DecGqa8Q8Test(unittest.TestCase):
+    """k_flash256_dec_gqa8_q8 (long-context decode) against the fp16 kernel."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not OBJ.exists():
+            raise unittest.SkipTest(f"build {OBJ} first")
+        cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
+
+    def _run(self, name, regs, start_pos=7, rows=16, seed=51):
+        rng = np.random.default_rng(seed)
+        hdim, nhead, nkv, gqa_shift = 256, 8, 1, 3
+        kvwidth, qwidth = nkv * hdim, nhead * hdim
+        q = rng.normal(0, 1, (1, qwidth)).astype(np.float32)
+        gate = rng.normal(0, 1, (1, qwidth)).astype(np.float32)
+        krows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        vrows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        kc, ks = q8_encode(krows)
+        vc, vs = q8_encode(vrows)
+        kbuf, vbuf = q8_pack(kc, ks), q8_pack(vc, vs)
+        kdeq, vdeq = q8_dequant(kc, ks), q8_dequant(vc, vs)
+        k_d = kbuf if name.endswith("_q8") else kdeq.astype(np.float16).tobytes()
+        v_d = vbuf if name.endswith("_q8") else vdeq.astype(np.float16).tobytes()
+        mem = sass_emu.Memory()
+        sq_va = mem.alloc(q.size * 4)
+        mem.put(sq_va, q)
+        kv_va = mem.alloc(len(k_d))
+        mem.write(kv_va, k_d)
+        vv_va = mem.alloc(len(v_d))
+        mem.write(vv_va, v_d)
+        sqkv_va = mem.alloc(2 * q.size * 4)
+        mem.put(sqkv_va, np.concatenate([q, gate], axis=1))
+        out_va = mem.alloc(q.size * 4)
+        mem.put(out_va, np.zeros(q.size, dtype=np.float32))
+        state_va = mem.alloc(16)
+        mem.put(state_va, np.array([0, start_pos, 0, 0], dtype=np.uint32))
+        cbuf = bytearray(0x1000)
+        struct.pack_into("<QQQQQQ", cbuf, 0x160, sq_va, kv_va, vv_va, sqkv_va, out_va, state_va)
+        struct.pack_into("<I", cbuf, 0x190, nhead)
+        struct.pack_into("<I", cbuf, 0x194, nkv)
+        struct.pack_into("<I", cbuf, 0x198, gqa_shift)
+        struct.pack_into("<f", cbuf, 0x19c, 1.0 / 16.0)
+        struct.pack_into("<Q", cbuf, 0x1a0, 0)
+        self.kernels.launch(name, (nkv, 1, 4), 128, bytes(cbuf[0x160:0x1b0]),
+                            mem, shmem=8192, regs=regs)
+        return mem.get(out_va, np.float32, q.size).reshape(1, qwidth)
+
+    def test_dec_gqa8_q8_matches_fp16(self):
+        a = self._run("k_flash256_dec_gqa8", 224)
+        b = self._run("k_flash256_dec_gqa8_q8", 248)
+        self.assertGreater(float(np.max(np.abs(a))), 0.2)
+        np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
+
+
+class AttnGatePrefillQ8Test(unittest.TestCase):
+    """k_attn_gate_256_prefill_q8 (4-query/warp SIMT prefill) vs the fp16 kernel."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not OBJ.exists():
+            raise unittest.SkipTest(f"build {OBJ} first")
+        cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
+
+    def _run(self, name, regs, B=4, start_pos=7, rows=16, seed=61):
+        rng = np.random.default_rng(seed)
+        hdim, nhead, nkv, gqa_shift = 256, 8, 1, 3
+        kvwidth, qwidth = nkv * hdim, nhead * hdim
+        q = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        gate = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        krows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        vrows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        kc, ks = q8_encode(krows)
+        vc, vs = q8_encode(vrows)
+        kbuf, vbuf = q8_pack(kc, ks), q8_pack(vc, vs)
+        kdeq, vdeq = q8_dequant(kc, ks), q8_dequant(vc, vs)
+        k_d = kbuf if name.endswith("_q8") else kdeq.astype(np.float16).tobytes()
+        v_d = vbuf if name.endswith("_q8") else vdeq.astype(np.float16).tobytes()
+        mem = sass_emu.Memory()
+        sq_va = mem.alloc(q.size * 4)
+        mem.put(sq_va, q)
+        kv_va = mem.alloc(len(k_d))
+        mem.write(kv_va, k_d)
+        vv_va = mem.alloc(len(v_d))
+        mem.write(vv_va, v_d)
+        sqkv_va = mem.alloc(2 * q.size * 4)
+        mem.put(sqkv_va, np.concatenate([q, gate], axis=1))
+        out_va = mem.alloc(q.size * 4)
+        mem.put(out_va, np.zeros(q.size, dtype=np.float32))
+        state_va = mem.alloc(16)
+        mem.put(state_va, np.array([0, start_pos, 0, 0], dtype=np.uint32))
+        cbuf = bytearray(0x1000)
+        struct.pack_into("<QQQQQQ", cbuf, 0x160, sq_va, kv_va, vv_va, sqkv_va, out_va, state_va)
+        struct.pack_into("<I", cbuf, 0x190, nhead)
+        struct.pack_into("<I", cbuf, 0x194, nkv)
+        struct.pack_into("<I", cbuf, 0x198, gqa_shift)
+        struct.pack_into("<f", cbuf, 0x19c, 1.0 / 16.0)
+        struct.pack_into("<I", cbuf, 0x1a0, B)
+        self.kernels.launch(name, (nhead, (B + 15) // 16, 1), 128,
+                            bytes(cbuf[0x160:0x1a8]), mem, shmem=1024, regs=regs)
+        return mem.get(out_va, np.float32, q.size).reshape(B, qwidth)
+
+    def test_attn_gate_256_prefill_q8(self):
+        a = self._run("k_attn_gate_256_prefill_half", 128)
+        b = self._run("k_attn_gate_256_prefill_q8", 144)
+        self.assertGreater(float(np.max(np.abs(a))), 0.2)
+        np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
+
+
 if __name__ == "__main__":
     unittest.main()

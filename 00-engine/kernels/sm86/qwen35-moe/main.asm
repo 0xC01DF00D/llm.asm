@@ -98,6 +98,10 @@ extern k_q8_planar
 extern k_quant_q8_batch,k_gemm_imma_q8_0,k_gemm_imma_64x128_q8_0
 extern k_gemm_q8_0_hmma_sm86,k_gemm_f32_hmma_sm86,k_gemm_q4k_hmma_sm86,k_gemm_q5k_hmma_sm86,k_gemm_q6k_hmma_sm86,k_gemm_bf16_hmma_sm86
 extern k_attn_gate_256_stripes,k_attn_merge_stripes
+extern k_attn_gate_128_q8,k_attn_gate_256_q8,k_attn_gate_256_stripes_q8,k_attn_gate_256_prefill_q8
+extern k_flash256_q8,k_flash256_qsa_q8,k_flash256_qsa_sparse_q8
+extern k_flash256_qsa_gqa8_q8,k_flash256_qsa_sparse_gqa8_q8
+extern k_flash256_dec_gqa8_q8,k_flash256_dec_gqa8_sparse_q8
 extern k_moe_bucket_512,k_moe_grouped_q4k_hmma,k_moe_grouped_q5k_gu_hmma,k_moe_grouped_iq4xs_hmma,k_moe_grouped_q5k_hmma,k_moe_grouped_q4k_down_hmma,k_moe_scatter_add
 extern k_moe_bucket_p1_cnt,k_moe_bucket_p2_scan,k_moe_bucket_p3_scatter
 extern k_delta_gates_precompute,k_delta128_prefill,k_attn_gate_256_prefill
@@ -496,11 +500,6 @@ _start:
     mov byte [inspect],2
     jmp .options
 .run:
-    cmp byte [kv_q8],0
-    je .no_kv_q8
-    lea rdi,[err_kv_int8]
-    jmp fatal
-.no_kv_q8:
 %ifdef Q4_MIXED
     call slot_check_options
 %endif
