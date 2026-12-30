@@ -236,6 +236,7 @@ single_opt: db '--kv-fp32',0
 int8_opt: db '--kv-int8',0
 err_kv_int8: db 'error: --kv-int8: int8 KV kernels are not wired yet (STRATA_OPTIMIZATIONS.md item 1)',10,0
 err_kv_int8_q4b: db 'error: --kv-int8 is not supported with Q4_BLOCKS (paged KV) builds',10,0
+err_kv_int8_sm120: db 'error: --kv-int8: int8 KV is SM86-only (SM120 kernels use their own FP16 KV path)',10,0
 m_opt: db '-m',0
 model_opt: db '--model',0
 ple_gguf_opt: db '--ple-gguf',0
@@ -501,6 +502,13 @@ _start:
     mov byte [inspect],2
     jmp .options
 .run:
+%ifdef SASS_SM120
+    cmp byte [kv_q8],0
+    je .run_no_q8_sm120
+    lea rdi,[err_kv_int8_sm120]
+    jmp fatal
+.run_no_q8_sm120:
+%endif
 %ifdef Q4_BLOCKS
     cmp byte [kv_q8],0
     je .run_no_q8_q4b

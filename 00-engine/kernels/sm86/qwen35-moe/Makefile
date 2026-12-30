@@ -95,6 +95,10 @@ test-slot-prompt:
 	PYTHONPATH=tests python3 -B -c "from pathlib import Path; from test_model import fixture; fixture(Path('$(BUILD)/turn/slot.gguf'), (12,12,13))"
 	$(BUILD)/turn/slot-prompt $(BUILD)/turn/slot.gguf
 
+.PHONY: test-kv-q8
+test-kv-q8: $(BUILD)/kernels.o
+	python3 -B tests/test_kv_q8.py
+
 $(BUILD)/slot-prompt: tests/slot_prompt.asm $(BUILD)/qwen35
 	$(ASM) -o $@.o $<
 	ld -static -nostdlib -z noexecstack -e check_slot_prompt -o $@ $@.o $(filter-out $(BUILD)/main.o,$(OBJS)) $(BUILD)/scheduler.o

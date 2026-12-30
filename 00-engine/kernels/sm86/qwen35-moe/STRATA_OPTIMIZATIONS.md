@@ -24,7 +24,28 @@ into llm.asm.
 
 ## Work items (in order)
 
-### 1. FP8 / INT8 KV cache  — status: IN PROGRESS
+### 1. FP8 / INT8 KV cache  — status: IMPLEMENTED on SM86 (emulator-verified; needs a 3090 run)
+
+  Done:
+  - `--kv-int8` → `kv_q8` + `kv_half` (fp16 scale); layout = per-row
+    `kvwidth` int8 codes + `kvwidth/16` bytes of fp16 scales (one scale per
+    32-value warp group); `kv_plane` / `kv_cover` / `kv_bytes` all use it.
+  - write kernel `k_qk_norm_rope_kv_q8`: K path gathers the post-RoPE head in
+    smem then quantizes from the canonical (tid, tid+128) layout; V path
+    quantizes directly (`KV_Q8_STORE`: warp SHFL amax → fp16 scale →
+    0x4b400000-FFMA round → STG.E.U8).
+  - read kernels (every attention kernel the host can select):
+    `k_attn_gate_{128,256}_q8`, `k_attn_gate_256_stripes_q8`,
+    `k_attn_gate_256_prefill_q8`, `k_flash256_q8`,
+    `k_flash256_qsa{,_sparse}_q8`, `k_flash256_qsa{,_sparse}_gqa8_q8`,
+    `k_flash256_dec_gqa8{,_sparse}_q8` — dequantize codes × group scale into
+    the same fp16 (or fp32) registers the FP16 kernels use.
+  - host selects the `_q8` kernel on every path when `kv_q8`; `--kv-int8`
+    is refused at runtime for Q4_BLOCKS (paged KV) and SM120 builds.
+  - `tests/test_kv_q8.py` (make test-kv-q8): sass_emu differential tests for
+    the write kernel and every read kernel against the fp16 kernels / numpy.
+  Open: run on the 3090 (`--kv-int8`) for logits parity vs FP16 KV, 128K
+  context and throughput.
 
 - Strata: `docs/INKLING_KV.md` — `--kv auto` → FP8 on CUDA by default
   ("KL 0.005 against FP16", top-1 95–98 %), half the bytes of FP16.
