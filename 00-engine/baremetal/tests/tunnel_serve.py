@@ -39,15 +39,19 @@ class Conn:
         self.O_SRX = self.O_SRX_LEN - 16384
         self.O_TXOFF = self.O_SRX_LEN + 8
         self.O_TSTATE = self.tls_off[0]
-        # QUIC_CTX data stream fields (after rx_stream_fin):
-        #   data_rx[16384] data_rx_len data_stream_id data_stream_fin
-        #   data_replied data_tx_offset
-        self.O_DS_FIN = 0x103a7 + 5*4 + 16384 + 8 + 8 + 4
-        self.O_DATA_RX = self.O_DS_FIN - 16384 - 8 - 8 - 4
-        self.O_DATA_RX_LEN = self.O_DATA_RX + 16384
-        self.O_DATA_STREAM_ID = self.O_DATA_RX_LEN + 8
-        self.O_DATA_REPLIED = self.O_DATA_STREAM_ID + 8 + 4
-        self.O_ACK_PENDING = 0x103a7
+        # stream state offsets from the NASM quic_off2 table
+        self.q2 = T.table(vm, "quic_off2", 11)
+        self.O_ACK_PENDING = self.q2[0]
+        self.O_DATA_RX = self.q2[1]
+        self.O_DATA_RX_LEN = self.q2[2]
+        self.O_DATA_STREAM_ID = self.q2[3]
+        self.O_DATA_REPLIED = self.q2[4]
+        self.O_DATA_TX_OFFSET = self.q2[5]
+        self.O_ED_RX = self.q2[6]
+        self.O_ED_RX_LEN = self.q2[7]
+        self.O_ED_STREAM_ID = self.q2[8]
+        self.O_ED_PARSED = self.q2[9]
+        self.O_ED_TX_OFFSET = self.q2[10]
 
         rnd = vm.buf(os.urandom(56))
         sni = vm.buf(b"quic.cftunnel.com")
@@ -205,6 +209,12 @@ class Conn:
                     if n > 0:
                         self.send(vm.rd(self.out, n))
                         print(f"    -> replied ({n}B packet)")
+            # answer capnp RPC calls on the edge-opened RPC stream
+            en = vm.call("quic_service_edge_rpc", self.quic_ctx,
+                         self.out, 2048)
+            if en > 0:
+                self.send(vm.rd(self.out, en))
+                print(f"    -> edge RPC reply ({en}B packet)")
             # ACK pending packets / keepalive
             now = time.time()
             ack = struct.unpack("<I", vm.rd(self.quic_ctx + self.O_ACK_PENDING, 4))[0]
@@ -214,6 +224,27 @@ class Conn:
                 if n > 0:
                     self.send(vm.rd(self.out, n))
                     last_ping = now
+        self.unregister()
+
+    def unregister(self):
+        """Graceful shutdown: RegistrationServer.unregisterConnection."""
+        vm = self.vm
+        buf = vm.scratch
+        vm.scratch += 0x1000
+        n = vm.call("quic_capnp_unregister_call", buf, 2)
+        data = vm.buf(vm.rd(buf, n))
+        pn = vm.call("quic_build_1rtt", self.quic_ctx, self.out, 2048,
+                     data, n, 0)
+        if pn > 0:
+            self.send(vm.rd(self.out, pn))
+            self.sock.settimeout(2.0)
+            try:
+                d, _ = self.sock.recvfrom(4096)
+                vm.uc.mem_write(self.rxbuf, d)
+                vm.call("quic_process_packet", self.quic_ctx, self.rxbuf, len(d))
+                print("  unregistered (edge replied)")
+            except Exception:
+                print("  unregistered (no reply)")
 
 
 def main():

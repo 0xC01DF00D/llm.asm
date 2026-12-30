@@ -31,4 +31,5 @@ tunnel_symtab:
     dq p384_keygen, p384_ecdh
     dq tunnel_token_parse, tunnel_b64_decode
     dq quic_build_connect_response, quic_service_data_stream
+    dq quic_service_edge_rpc, quic_off2, quic_capnp_unregister_call
 tunnel_symtab_end:

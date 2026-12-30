@@ -34,7 +34,8 @@ SYM_NAMES = ["quic_init", "quic_build_initial", "quic_process_packet",
              "tls13_build_fin_crypto", "quic_off", "tls13_off",
              "p384_keygen", "p384_ecdh", "tunnel_token_parse",
              "tunnel_b64_decode", "quic_build_connect_response",
-             "quic_service_data_stream"]
+             "quic_service_data_stream", "quic_service_edge_rpc",
+             "quic_off2", "quic_capnp_unregister_call"]
 
 CODE_BASE = 0x100000
 STACK_BASE = 0x2000000
@@ -234,6 +235,38 @@ def main():
     check("edge answered registerConnection", b"Failed to get tunnel" in resp,
           f"stream_rx={srx_len()}B")
     sock.close()
+
+    # ---- edge-opened capnp RPC stream (offline, oracle bytes) ----
+    # The edge opens an RPC stream (signature 52 BB 82 5C DB 65) after
+    # registration and sends Bootstrap(q0) + Call(q1) pipelined:
+    # ConfigurationManager.updateConfiguration (interface 0xb48edfbdaa25db04,
+    # method 0).  The connector must answer with capnp Returns.
+    ED_RPC = bytes.fromhex(
+        "52bb825cdb650000000005000000000000000100010008000000000000000000000001000100000000000000000000000000000000000000000026000000000000000100010002000000000000000000000003000300010000000000000004db25aabddf8eb400000000000000000800000001000100180000000000020000000000000000000000000001000000000000000100010000000000000000000100000007000000000000000100000004000000010001005500000007000000010000000000000001000000b20400007b22696e6772657373223a5b7b22686f73746e616d65223a2261736d746573742e7068757274697675732e636f6d222c202273657276696365223a22687474703a2f2f3132372e302e302e313a38303830227d2c207b2273657276696365223a22687474705f7374617475733a343034227d5d2c2022776172702d726f7574696e67223a7b22656e61626c6564223a66616c73657d7d00000000000001000100")
+    BOOT_RET = bytes.fromhex(
+        "000000000b00000000000000010001000300000000000000000000000200010000000000000000000000000000000000000000000000020003000000000000000100000017000000040000000100010001000000000000000000000000000000")
+    CFG_RET = bytes.fromhex(
+        "000000000b00000000000000010001000300000000000000000000000200010001000000000000000000000000000000000000000000020004000000010001000900000007000000010000000000000000000000000000000000000001000100")
+    q2 = table(vm, "quic_off2", 11)
+    ctx2 = vm.scratch
+    vm.scratch += 0x40000
+    uc.mem_write(ctx2, b"\x00" * 0x40000)
+    rc = vm.call("quic_init", ctx2, opts)
+    check("quic_init (second ctx for RPC test)", rc == 1)
+    uc.mem_write(ctx2 + q2[6], ED_RPC)                    # ed_rx
+    uc.mem_write(ctx2 + q2[7], struct.pack("<Q", len(ED_RPC)))  # ed_rx_len
+    uc.mem_write(ctx2 + q2[8], struct.pack("<Q", 1))      # ed_stream_id
+    uc.mem_write(ctx2 + q2[9], struct.pack("<Q", 6))      # ed_parsed
+    out2 = vm.scratch
+    vm.scratch += 0x2000
+    n = vm.call("quic_service_edge_rpc", ctx2, out2, 2048)
+    check("edge RPC reply packet built", n > 0, f"{n}B")
+    rep = vm.rd(ctx2 + q2[10] + 8, 192)                   # rpc_tx
+    check("bootstrap Return matches oracle", rep[:96] == BOOT_RET)
+    check("updateConfiguration Return matches oracle", rep[96:192] == CFG_RET)
+    parsed = struct.unpack("<Q", vm.rd(ctx2 + q2[9], 8))[0]
+    check("edge RPC stream fully consumed", parsed == len(ED_RPC), f"{parsed}")
+
     print("\nall tunnel checks passed")
 
 

@@ -191,6 +191,10 @@ struc QUIC_CTX
     .ed_stream_id:    resq 1
     ; set when the data-stream response is complete (STREAM FIN)
     .data_fin_tx:     resd 1
+    ; edge RPC (capnp) response state
+    .ed_parsed:       resq 1
+    .ed_tx_offset:    resq 1
+    .rpc_tx:          resb 1024
     .agc:      resb 320   ; embedded AES-GCM context
 endstruc
 
@@ -2511,17 +2515,23 @@ quic_build_1rtt:
 .b1rtt_no_ack:
     ; STREAM frame if data_len > 0
     ; Choose the stream write offset by stream id: stream 0 is the control
-    ; stream (stream_tx_offset), any other stream is an edge data stream
-    ; (data_tx_offset).
+    ; stream (stream_tx_offset), the edge RPC stream uses ed_tx_offset, and
+    ; any other stream is an edge data stream (data_tx_offset).
     mov rax,[rsp+100]
     test rax,rax
     jz .b1rtt_no_stream
-    cmp qword [rsp+84],0
-    jne .b1rtt_data_off
-    mov rax,[rbx+QUIC_CTX.stream_tx_offset]
-    jmp .b1rtt_off_loaded
-.b1rtt_data_off:
+    mov rdx,[rsp+84]
+    test rdx,rdx
+    jz .b1rtt_ctrl_off
+    cmp rdx,[rbx+QUIC_CTX.ed_stream_id]
+    je .b1rtt_ed_off
     mov rax,[rbx+QUIC_CTX.data_tx_offset]
+    jmp .b1rtt_off_loaded
+.b1rtt_ed_off:
+    mov rax,[rbx+QUIC_CTX.ed_tx_offset]
+    jmp .b1rtt_off_loaded
+.b1rtt_ctrl_off:
+    mov rax,[rbx+QUIC_CTX.stream_tx_offset]
 .b1rtt_off_loaded:
     mov [rsp+108],rax              ; selected tx offset
     mov byte [r14],0x0a            ; STREAM, LEN bit set (no OFF, no FIN)
@@ -2529,9 +2539,12 @@ quic_build_1rtt:
     jz .b1rtt_no_off
     mov byte [r14],0x0e            ; STREAM with OFF+LEN
 .b1rtt_no_off:
-    ; FIN when the data-stream response is complete (non-control stream)
-    cmp qword [rsp+84],0
-    je .b1rtt_no_fin
+    ; FIN when the data-stream response is complete (data stream only)
+    mov rdx,[rsp+84]
+    test rdx,rdx
+    jz .b1rtt_no_fin
+    cmp rdx,[rbx+QUIC_CTX.data_stream_id]
+    jne .b1rtt_no_fin
     cmp dword [rbx+QUIC_CTX.data_fin_tx],0
     je .b1rtt_no_fin
     or byte [r14],0x01
@@ -2645,12 +2658,18 @@ quic_build_1rtt:
     inc dword [rbx+QUIC_CTX.app_pn_tx]
     mov dword [rbx+QUIC_CTX.app_ack_pending],0
     mov rax,[rsp+100]
-    cmp qword [rsp+84],0
-    jne .b1rtt_adv_data
+    mov rdx,[rsp+84]
+    test rdx,rdx
+    jz .b1rtt_adv_ctrl
+    cmp rdx,[rbx+QUIC_CTX.ed_stream_id]
+    je .b1rtt_adv_ed
+    add [rbx+QUIC_CTX.data_tx_offset],rax
+    jmp .b1rtt_adv_done
+.b1rtt_adv_ctrl:
     add [rbx+QUIC_CTX.stream_tx_offset],rax
     jmp .b1rtt_adv_done
-.b1rtt_adv_data:
-    add [rbx+QUIC_CTX.data_tx_offset],rax
+.b1rtt_adv_ed:
+    add [rbx+QUIC_CTX.ed_tx_offset],rax
 .b1rtt_adv_done:
     mov rax,r13
     jmp .b1rtt_out
@@ -3051,5 +3070,247 @@ capnp_connect_response_tpl:
     db 0x48,0x74,0x74,0x70,0x48,0x65,0x61,0x64,0x65,0x72,0x3a,0x43,0x6f,0x6e,0x74,0x65
     db 0x6e,0x74,0x2d,0x4c,0x65,0x6e,0x67,0x74,0x68,0x00,0x00,0x00,0x00,0x00,0x00,0x00
     db 0x32,0x34,0x00,0x00,0x00,0x00,0x00,0x00
+
+; ---------------------------------------------------------------------------
+; quic_off2 - offset table for the data/RPC stream state (read by test harness)
+; ---------------------------------------------------------------------------
+quic_off2:
+    dd QUIC_CTX.app_ack_pending
+    dd QUIC_CTX.data_rx, QUIC_CTX.data_rx_len, QUIC_CTX.data_stream_id
+    dd QUIC_CTX.data_replied, QUIC_CTX.data_tx_offset
+    dd QUIC_CTX.ed_rx, QUIC_CTX.ed_rx_len, QUIC_CTX.ed_stream_id
+    dd QUIC_CTX.ed_parsed, QUIC_CTX.ed_tx_offset
+    dd 0xffffffff
+
+; ---------------------------------------------------------------------------
+; quic_service_edge_rpc(rdi=ctx, rsi=out, rdx=cap) -> rax = packet length
+; Serves the edge-opened capnp RPC stream (signature 52 BB 82 5C DB 65).
+; Parses every complete message already received and answers:
+;   Bootstrap (tag 8) -> Return(answerId, results = capability export 0)
+;   Call ConfigurationManager.updateConfiguration (0xb48edfbdaa25db04)
+;                     -> Return(answerId, UpdateConfigurationResponse)
+; Replies are appended to ctx.rpc_tx and sent as one 1-RTT packet on the RPC
+; stream.  Returns 0 when there is nothing to send.
+; ---------------------------------------------------------------------------
+quic_service_edge_rpc:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp,64
+    mov rbx,rdi                     ; ctx
+    mov r12,rsi                     ; out
+    mov r13,rdx                     ; cap
+    lea r14,[rbx+QUIC_CTX.ed_rx]
+    cmp qword [rbx+QUIC_CTX.ed_rx_len],6
+    jb .er_none
+    cmp dword [r14],0x5c82bb52      ; 52 BB 82 5C
+    jne .er_none
+    cmp word [r14+4],0x65db         ; DB 65
+    jne .er_none
+    mov r15,[rbx+QUIC_CTX.ed_parsed]
+    cmp r15,6
+    jae .er_cursor_ok
+    mov r15,6
+.er_cursor_ok:
+    lea rax,[rbx+QUIC_CTX.rpc_tx]
+    mov [rsp+0],rax                 ; reply buffer start
+    mov [rsp+8],rax                 ; reply write pointer
+.er_loop:
+    mov rax,[rbx+QUIC_CTX.ed_rx_len]
+    lea rdx,[r15+8]
+    cmp rax,rdx
+    jb .er_done
+    cmp dword [r14+r15],0           ; single-segment messages only
+    jne .er_done
+    mov ecx,[r14+r15+4]             ; segment size in words
+    shl rcx,3
+    lea r10,[r15+rcx+8]             ; message end offset
+    cmp rax,r10
+    jb .er_done
+    lea r11,[r14+r15+8]             ; segment start (root pointer)
+    mov [rsp+16],r10                ; next cursor
+    ; ---- root pointer -> Message struct ----
+    mov rcx,[r11]
+    mov rax,rcx
+    and eax,3
+    jnz .er_advance
+    mov rax,rcx
+    shr rax,2
+    and rax,0x3fffffff
+    shl rax,34
+    sar rax,34
+    lea rsi,[r11+8+rax*8]           ; Message struct
+    movzx edx,word [rsi]            ; union discriminant
+    cmp edx,8
+    je .er_bootstrap
+    cmp edx,2
+    je .er_call
+    jmp .er_advance
+.er_bootstrap:
+    ; Bootstrap struct: pointer at [rsi+8]
+    mov rcx,[rsi+8]
+    mov rax,rcx
+    and eax,3
+    jnz .er_advance
+    mov rax,rcx
+    shr rax,2
+    and rax,0x3fffffff
+    shl rax,34
+    sar rax,34
+    lea r9,[rsi+16+rax*8]           ; Bootstrap struct
+    mov edx,[r9]                    ; questionId (u32)
+    mov [rsp+24],edx
+    mov rdi,[rsp+8]
+    lea rsi,[capnp_boot_return_tpl]
+    mov ecx,96
+    rep movsb
+    mov rax,[rsp+8]
+    mov edx,[rsp+24]
+    mov [rax+32],edx                ; answerId
+    add rax,96
+    mov [rsp+8],rax
+    jmp .er_advance
+.er_call:
+    ; Call struct: pointer at [rsi+8]
+    mov rcx,[rsi+8]
+    mov rax,rcx
+    and eax,3
+    jnz .er_advance
+    mov rax,rcx
+    shr rax,2
+    and rax,0x3fffffff
+    shl rax,34
+    sar rax,34
+    lea rsi,[rsi+16+rax*8]          ; Call struct
+    movzx ecx,word [rsi+4]          ; methodId
+    test ecx,ecx
+    jnz .er_advance
+    mov rcx,[rsi+8]                 ; interfaceId
+    mov rdx,0xb48edfbdaa25db04      ; ConfigurationManager
+    cmp rcx,rdx
+    jne .er_advance
+    mov eax,[rsi]                   ; questionId
+    mov [rsp+24],eax
+    ; params: Call ptr1 at [rsi+32] -> Payload -> Params
+    mov rcx,[rsi+32]
+    mov rdx,rcx
+    and edx,3
+    jnz .er_advance
+    mov rdx,rcx
+    shr rdx,2
+    and rdx,0x3fffffff
+    shl rdx,34
+    sar rdx,34
+    lea r8,[rsi+40+rdx*8]           ; Payload struct
+    mov rcx,[r8]
+    mov rdx,rcx
+    and edx,3
+    jnz .er_advance
+    mov rdx,rcx
+    shr rdx,2
+    and rdx,0x3fffffff
+    shl rdx,34
+    sar rdx,34
+    lea r9,[r8+8+rdx*8]             ; Params struct
+    mov edx,[r9]                    ; version (int32)
+    mov [rsp+32],edx
+    mov rdi,[rsp+8]
+    lea rsi,[capnp_cfg_return_tpl]
+    mov ecx,96
+    rep movsb
+    mov r8,[rsp+8]
+    mov eax,[rsp+24]
+    mov edx,[rsp+32]
+    mov [r8+32],eax                 ; answerId
+    mov [r8+72],edx                 ; latestAppliedVersion
+    add r8,96
+    mov [rsp+8],r8
+    jmp .er_advance
+.er_advance:
+    mov r15,[rsp+16]
+    jmp .er_loop
+.er_done:
+    mov [rbx+QUIC_CTX.ed_parsed],r15
+    mov r8,[rsp+8]
+    mov rcx,[rsp+0]
+    sub r8,rcx
+    jz .er_none
+    mov rdi,rbx
+    mov rsi,r12
+    mov rdx,r13
+    mov r9,[rbx+QUIC_CTX.ed_stream_id]
+    call quic_build_1rtt
+    jmp .er_out
+.er_none:
+    xor eax,eax
+.er_out:
+    add rsp,64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ---------------------------------------------------------------------------
+; quic_capnp_unregister_call(rdi=out, esi=questionId) -> rax = 112
+; RegistrationServer.unregisterConnection (interface 0xf71695ec7fe85497,
+; method 1, no params) on capability 0.  Graceful shutdown so the edge drops
+; the connector immediately instead of waiting for its idle timeout.
+; ---------------------------------------------------------------------------
+quic_capnp_unregister_call:
+    mov dword [rdi], 0              ; nseg-1 = 0
+    mov dword [rdi+4], 13           ; 13 words
+    lea r8, [rdi+8]
+    mov rax, 0x0001000100000000
+    mov [r8+0], rax                 ; w0 root -> Message
+    mov qword [r8+8], 2             ; w1 Message disc = call
+    mov rax, 0x0003000300000000
+    mov [r8+16], rax                ; w2 -> Call
+    mov eax, esi
+    mov r9, 1
+    shl r9, 32
+    or rax, r9
+    mov [r8+24], rax                ; w3 questionId | methodId(1)<<32
+    mov rax, 0xf71695ec7fe85497
+    mov [r8+32], rax                ; w4 interfaceId = RegistrationServer
+    mov qword [r8+40], 0            ; w5
+    mov rax, (2<<2) | (1<<32) | (1<<48)
+    mov [r8+48], rax                ; w6 -> MessageTarget @w9
+    mov rax, (3<<2) | (2<<48)
+    mov [r8+56], rax                ; w7 -> Payload @w11
+    mov qword [r8+64], 0            ; w8
+    mov qword [r8+72], 0            ; w9  MessageTarget (importedCap 0)
+    mov qword [r8+80], 0            ; w10
+    mov qword [r8+88], 0            ; w11 Payload content (null = empty params)
+    mov qword [r8+96], 0            ; w12 Payload capTable
+    mov eax, 112
+    ret
+
+; ---------------------------------------------------------------------------
+; capnp RPC Reply templates (byte-exact vs zombiezen capnproto2 oracle)
+;   capnp_boot_return_tpl: Return(answerId@32, results = capability export 0)
+;   capnp_cfg_return_tpl:  Return(answerId@32, UpdateConfigurationResponse
+;                                  latestAppliedVersion@72, err = null)
+; ---------------------------------------------------------------------------
+align 8, db 0
+capnp_boot_return_tpl:
+    db 0x00,0x00,0x00,0x00,0x0b,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x01,0x00
+    db 0x03,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x02,0x00,0x01,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x02,0x00,0x03,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x01,0x00,0x00,0x00,0x17,0x00,0x00,0x00,0x04,0x00,0x00,0x00,0x01,0x00,0x01,0x00
+    db 0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+
+align 8, db 0
+capnp_cfg_return_tpl:
+    db 0x00,0x00,0x00,0x00,0x0b,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x01,0x00
+    db 0x03,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x02,0x00,0x01,0x00
+    db 0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x02,0x00,0x04,0x00,0x00,0x00,0x01,0x00,0x01,0x00
+    db 0x09,0x00,0x00,0x00,0x07,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x01,0x00
 
 %endif ; QUIC_CLIENT
