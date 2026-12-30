@@ -1170,6 +1170,28 @@ tui_hud_refresh_cards:
     push r14
     push r15
 
+    ; === Card 1: tensor-core unlock state (live SS0/SS1 readback) ===
+    mov rax,[gpu_bar0]
+    test rax,rax
+    jz .c1_tun_off
+    mov ecx,[rax+UNLK_FEAT_SS0]
+    cmp ecx,UNLK_SS0_UNLOCK
+    jne .c1_tun_off
+    mov ecx,[rax+UNLK_FEAT_SS1]
+    cmp ecx,UNLK_SS1_UNLOCK
+    jne .c1_tun_off
+    lea rdx,[k_hud_tensor_on]
+    mov ecx,[os_theme+TH_TEAL]
+    jmp .c1_tun_draw
+.c1_tun_off:
+    lea rdx,[k_hud_tensor_off]
+    mov ecx,[os_theme+TH_MUTED]
+.c1_tun_draw:
+    mov edi,1070
+    mov esi,128
+    mov r8d,[os_theme+TH_BG_PANEL]
+    call fb_text1x
+
     ; === Card 1: P-State & Die Temp ===
     mov edi,HUD_IN_X
     mov esi,146

@@ -378,6 +378,8 @@ k_hud_pcie:    db `PCIe : Gen`,0
 k_hud_x:       db ` x`,0
 k_hud_devid:   db `ID: 10DE:2204`,0
 k_hud_arch:    db `ARCH : `, GPU_ARCH, ` `, GPU_SM, ` | GSP R610`,0
+k_hud_tensor_on:  db `TENSOR 2x`,0
+k_hud_tensor_off: db `TENSOR 1x`,0
 k_hud_pstat:   db `PSTAT: P`,0
 k_hud_boost:   db `(BOOST 2X | 350W)`,0
 k_hud_temp:    db `TEMP : `,0
