@@ -2923,7 +2923,7 @@ http_log_chat_done:
 
 ; ----------------------------------------------------------------------------
 ; http_handle_chat(rdi=tcb, rsi=body_ptr, edx=body_len)
-; Executes real bare-metal Qwen3.5 inference for POST /v1/chat/completions!
+; Executes real bare-metal Qwen3.5 / Qwen4 inference for POST /v1/chat/completions!
 ; ----------------------------------------------------------------------------
 http_handle_chat:
     push rbx
@@ -3008,7 +3008,7 @@ http_handle_chat:
     test eax,eax
     jz .fin_infer
 
-    ; Invoke bare-metal Qwen3.5 engine!
+    ; Invoke bare-metal Qwen engine!
     mov rdi,r12
     lea rsi,[http_gen_stats]
     call [http_gen_fn]

@@ -169,8 +169,8 @@ K_HTTP_SSE_HDR_LEN equ ($ - k_http_sse_hdr)
 ; Static & dynamic JSON responses & fragments
 k_models_0:      db `{"object":"list","data":[{"id":"`,0
 k_models_1:      db `","object":"model","created":1735689600,"owned_by":"llm.asm"}]}`,0
-k_models_def:    db `qwen3.5-35b-a3b`,0
-k_models_json:   db `{"object":"list","data":[{"id":"qwen3.5-35b-a3b","object":"model","created":1735689600,"owned_by":"llm.asm"}]}`
+k_models_def:    db `qwen4-35b-a3b`,0
+k_models_json:   db `{"object":"list","data":[{"id":"qwen4-35b-a3b","object":"model","created":1735689600,"owned_by":"llm.asm"}]}`
 K_MODELS_JSON_LEN equ ($ - k_models_json)
 
 k_err_badreq:    db `{"error":{"message":"Bad HTTP request","type":"invalid_request_error"}}`

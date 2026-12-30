@@ -1,5 +1,5 @@
 ; ============================================================================
-; gpu/ga102_qwen35.inc - Zero-Linux Bare-Metal Qwen3.5 (0.8B / 35B-A3B) Bridge
+; gpu/ga102_qwen35.inc - Zero-Linux Bare-Metal Qwen3.5 / Qwen4 (0.8B / 35B-A3B) Bridge
 ;
 ; Included only when assembling with -DQWEN35_ENGINE.
 ; 1. Pre-ExitBootServices: loads GSP.DAT from ESP + >4 GiB GGUF via UEFI
@@ -838,7 +838,7 @@ bm_gpu_alloc:
 
 ; ----------------------------------------------------------------------------
 ; ga102_run_qwen35() -> copies 337 KB qwen35_bm.bin to mapped VA 0x400000,
-;                       initializes bm_env, and launches Qwen3.5 bare-metal!
+;                       initializes bm_env, and launches the Qwen bare-metal engine!
 ; ----------------------------------------------------------------------------
 ga102_run_qwen35:
     push rbx
@@ -944,7 +944,7 @@ ga102_run_qwen35:
     mov rax,[q35_ple_size]
     mov [rbx+232],rax                   ; ENV_PLE_SIZE
 
-    ; Jump into Qwen3.5 bare-metal engine at VA 0x400000!
+    ; Jump into the Qwen bare-metal engine at VA 0x400000!
     mov rdi,rbx
     mov eax,0x400000
     call rax

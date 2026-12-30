@@ -1,5 +1,5 @@
 ; ============================================================================
-; bm_qwen35_main.asm - Zero-Linux Bare-Metal Engine Bridge for Qwen3.5 / 3.6
+; bm_qwen35_main.asm - Zero-Linux Bare-Metal Engine Bridge for Qwen3.5 / 3.6 / Qwen4
 ;
 ; Linked at fixed VA 0x400000 alongside unmodified qwen35-moe kernels.o,
 ; math.o, and tokenizer.o. Pure model engine driver: parses GGUF (reading
@@ -410,7 +410,7 @@ bm_return:
 
 ; ============================================================================
 ; Dynamic GGUF Metadata Extraction (general.name & general.architecture)
-; Supports Qwen3.5-35B-A3B, Qwen3.6-35B-A3B, Qwen3.5-0.8B, etc. automatically!
+; Supports Qwen3.5-35B-A3B, Qwen3.6-35B-A3B, Qwen3.5-0.8B, Qwen4-35B-A3B (qwen4exp), etc. automatically!
 ; ============================================================================
 section .text
 bm_copy_gguf_str:
@@ -1119,8 +1119,8 @@ section .rodata
 k_dummy_path:   db 'MODEL.GGUF',0
 k_gg_name:      db 'general.name',0
 k_gg_arch:      db 'general.architecture',0
-k_def_name_35b: db 'Qwen3.5-35B-A3B',0
-k_def_name_08b: db 'Qwen3.5-0.8B',0
+k_def_name_35b: db 'Qwen-35B-A3B',0
+k_def_name_08b: db 'Qwen-0.8B',0
 k_def_short:    db 'Qwen',0
 k_tok_tr_open:  db '<tool_response>'
 k_tok_tr_close: db '</tool_response>'
@@ -1169,7 +1169,7 @@ gpu_sm_count:   dd 0
 %define GPU_SM_COUNT_LOCAL
 section .bss
 
-; Include the EXACT unmodified battle-tested Qwen3.5/3.6 MoE engine modules!
+; Include the EXACT unmodified battle-tested Qwen3.5/3.6/Qwen4 engine modules!
 %include "gguf_qwen35.asm"
 %include "host_device.asm"
 %include "host_graph.asm"

@@ -495,7 +495,7 @@ k_ui_hdr:     db `ZERO LINUX  |  `, GPU_CARD, ` `, GPU_CHIP, ` 24GB  |  PURE x86
 k_ui_banner1: db `Bare-Metal `, GPU_CARD, ` LLM Online (Zero Linux, Zero nvidia.ko, Zero CUDA, Zero C)\r\n`,0
 k_ui_banner2: db `145 chained `, GPU_SM, ` SASS kernels on `, GPU_CHIP, ` | Type below (PS/2 or COM1) | /clear /think /help\r\n`,0
 k_ui_you:     db `You> `,0
-k_ui_qwen:    db `Qwen3> `,0
+k_ui_qwen:    db `Qwen> `,0
 k_ui_stat0:   db `[`,0
 k_ui_stat1:   db ` tok | `,0
 k_ui_stat2:   db ` tok/s | ctx=`,0

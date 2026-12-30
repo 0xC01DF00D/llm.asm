@@ -1,6 +1,6 @@
 ; ============================================================================
 ; serve_abi.inc - Engine ABI v1 resident loop for 00-engine/qwen35-moe (qwen35)
-;   Reads 16-byte framed commands on stdin, runs Qwen3.5 MoE + Gated DeltaNet
+;   Reads 16-byte framed commands on stdin, runs Qwen3.5/Qwen4 MoE + Gated DeltaNet
 ;   on SM86 GPU (dynamic per-request temperature), writes framed token pieces.
 ; ============================================================================
 

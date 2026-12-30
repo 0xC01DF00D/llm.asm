@@ -1,6 +1,6 @@
 ; ============================================================================
 ; kernels_decode.asm - High-Throughput Hand-Assembled Ampere SM86 (GA102)
-;                      Turbo Decode Kernels for Qwen3.5 Dense & MoE
+;                      Turbo Decode Kernels for Qwen3.5 / Qwen4 (qwen4exp) Dense & MoE
 ;
 ; Zero nvcc, zero ptxas, zero libcuda.so, zero I2FP in inner loops.
 ; Every 128-bit instruction satisfies SM86 scoreboard rules (zero stall>=12

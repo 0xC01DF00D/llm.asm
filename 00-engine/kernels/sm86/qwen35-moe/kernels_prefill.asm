@@ -1,7 +1,7 @@
 ; ============================================================================
 ; kernels_prefill.asm - Hand-Assembled Ampere SM86 (GA102) Tensor Core
 ;                       HMMA.16816.F32.F16 Prefill GEMMs & Grouped MoE Kernels
-;                       for Qwen3.5-35B-A3B and Qwen3.5-0.8B
+;                       for Qwen3.5-35B-A3B, Qwen3.5-0.8B and Qwen4-35B-A3B (qwen4exp)
 ;
 ; Included directly into kernels.asm before sass_end.
 ; Zero nvcc. Zero ptxas. Zero libcuda.so. 100% pure NASM -> SM86 machine code.

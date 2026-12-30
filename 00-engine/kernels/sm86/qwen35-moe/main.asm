@@ -209,9 +209,9 @@ extern k_moe_down_q5k_q8_shared_2w_ef
 %endif
 %endif
 section .rodata
-usage: db 'qwen35 -m MODEL --gpu N [-p TEXT | --chat | --token ID | --input-ids FILE] [-n COUNT]',10
+usage: db 'qwen35/qwen4 -m MODEL --gpu N [-p TEXT | --chat | --token ID | --input-ids FILE] [-n COUNT]',10
 %ifdef GSQ_MMQ
-    db '  [--mtp | --no-mtp] (--mtp: indexed Qwen4 IQ + PLE, greedy FP16 KV)',10
+    db '  [--mtp | --no-mtp] (--mtp: indexed Qwen4 IQ + PLE, greedy KV)',10
 %endif
     db '  [--raw] [--no-think] [--tokens] [--max-seq N] [--kv-fp16 | --kv-fp32 | --kv-int8]',10
     db '  [--prefill-chunk N] [--prefill-imma | --prefill-hmma] [--no-kq-gemm]',10

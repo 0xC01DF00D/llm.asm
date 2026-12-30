@@ -1,4 +1,4 @@
-; Extended Ampere SM86 (GA102) SASS macros and constants for Qwen3.5 kernels.
+; Extended Ampere SM86 (GA102) SASS macros and constants for Qwen3.5 / Qwen4 (qwen4exp) kernels.
 ; Supplements ../07-gpu-sass/sass_sm86.inc. Every 128-bit encoding verified
 ; against nvdisasm -b SM86, and with -DSASS_SM120 against nvdisasm -b SM120.
 
