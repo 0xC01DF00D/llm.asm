@@ -35,7 +35,8 @@ SYM_NAMES = ["quic_init", "quic_build_initial", "quic_process_packet",
              "p384_keygen", "p384_ecdh", "tunnel_token_parse",
              "tunnel_b64_decode", "quic_build_connect_response",
              "quic_service_data_stream", "quic_service_edge_rpc",
-             "quic_off2", "quic_capnp_unregister_call"]
+             "quic_off2", "quic_capnp_unregister_call",
+             "quic_connect_request_size", "quic_build_connect_response_meta"]
 
 CODE_BASE = 0x100000
 STACK_BASE = 0x2000000
@@ -247,7 +248,7 @@ def main():
         "000000000b00000000000000010001000300000000000000000000000200010000000000000000000000000000000000000000000000020003000000000000000100000017000000040000000100010001000000000000000000000000000000")
     CFG_RET = bytes.fromhex(
         "000000000b00000000000000010001000300000000000000000000000200010001000000000000000000000000000000000000000000020004000000010001000900000007000000010000000000000000000000000000000000000001000100")
-    q2 = table(vm, "quic_off2", 11)
+    q2 = table(vm, "quic_off2", 12)
     ctx2 = vm.scratch
     vm.scratch += 0x40000
     uc.mem_write(ctx2, b"\x00" * 0x40000)

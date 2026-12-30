@@ -32,4 +32,5 @@ tunnel_symtab:
     dq tunnel_token_parse, tunnel_b64_decode
     dq quic_build_connect_response, quic_service_data_stream
     dq quic_service_edge_rpc, quic_off2, quic_capnp_unregister_call
+    dq quic_connect_request_size, quic_build_connect_response_meta
 tunnel_symtab_end:

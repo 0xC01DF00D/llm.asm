@@ -3055,6 +3055,175 @@ align 8, db 0
 capnp_http_body: db "hello from llm.asm - NASM QUIC tunnel", 10
 capnp_http_body_len equ $ - capnp_http_body
 
+
+; ---------------------------------------------------------------------------
+; quic_connect_request_size(rdi=ctx) -> rax
+;   Returns the byte offset where the ConnectRequest body starts (i.e. the
+;   end of the preamble + capnp ConnectRequest message), or 0 when the
+;   message has not been fully received yet.
+; ---------------------------------------------------------------------------
+quic_connect_request_size:
+    push rbx
+    push r12
+    sub rsp,16
+    mov rbx,rdi
+    mov rax,[rbx+QUIC_CTX.data_rx_len]
+    cmp rax,16
+    jb .no
+    lea rsi,[rbx+QUIC_CTX.data_rx]
+    cmp dword [rsi],0x12cd360a
+    jne .no
+    cmp word [rsi+4],0x3ea1
+    jne .no
+    cmp word [rsi+6],0x3130
+    jne .no
+    mov eax,[rsi+8]                 ; nseg - 1
+    inc eax
+    lea ecx,[4 + rax*4]
+    add ecx,7
+    and ecx,~7
+    xor r8d,r8d
+    xor r9d,r9d
+.cr_sum:
+    cmp r9d,eax
+    jae .cr_sum_done
+    mov edx,[rsi+12+r9*4]
+    add r8d,edx
+    inc r9d
+    jmp .cr_sum
+.cr_sum_done:
+    shl r8d,3
+    add ecx,r8d
+    add ecx,8
+    mov eax,ecx
+    cmp rax,[rbx+QUIC_CTX.data_rx_len]
+    ja .no
+    jmp .out
+.no:
+    xor eax,eax
+.out:
+    add rsp,16
+    pop r12
+    pop rbx
+    ret
+
+; ---------------------------------------------------------------------------
+; quic_build_connect_response_meta(rdi=out, esi=status, rdx=ctype_ptr,
+;                                   ecx=ctype_len, r8d=body_len) -> rax = 232
+; Builds the data-stream response preamble + capnp ConnectResponse with a
+; dynamic HTTP status, content type (up to 47 chars) and body length.
+;   ConnectResponse { error = "", metadata = [
+;       HttpStatus=<status>, HttpHeader:Content-Type=<ctype>,
+;       HttpHeader:Content-Length=<body_len> ] }
+; ---------------------------------------------------------------------------
+quic_build_connect_response_meta:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp,32
+    mov r12,rdi                     ; out
+    mov [rsp+0],esi                 ; status
+    mov [rsp+8],rdx                 ; ctype ptr
+    mov [rsp+16],ecx                ; ctype len
+    mov [rsp+20],r8d                ; body len
+    mov rdi,r12
+    lea rsi,[capnp_connect_response_meta_tpl]
+    mov ecx,232
+    rep movsb
+    ; ---- status code: 3 digits at out+112 ----
+    mov eax,[rsp+0]
+    mov ecx,100
+    xor edx,edx
+    div ecx
+    add al,'0'
+    mov [r12+112],al
+    mov eax,edx
+    mov ecx,10
+    xor edx,edx
+    div ecx
+    add al,'0'
+    mov [r12+113],al
+    add dl,'0'
+    mov [r12+114],dl
+    ; ---- content-type: 48-byte slot at out+144 ----
+    lea rdi,[r12+144]
+    mov ecx,48
+    xor eax,eax
+    rep stosb
+    mov rsi,[rsp+8]
+    mov ecx,[rsp+16]
+    cmp ecx,47
+    jbe .ct_ok
+    mov ecx,47
+.ct_ok:
+    lea rdi,[r12+144]
+    rep movsb
+    ; ctype pointer at out+72: base | ((len+1) << 35)
+    mov eax,[rsp+16]
+    inc eax
+    mov rdx,rax
+    shl rdx,35
+    mov rax,0x0000000200000021
+    or rax,rdx
+    mov [r12+72],rax
+    ; ---- content-length digits at out+224 ----
+    lea rdi,[r12+224]
+    mov eax,[rsp+20]
+    xor ecx,ecx
+    mov ebx,10
+.cl_conv:
+    xor edx,edx
+    div ebx
+    add dl,'0'
+    push rdx
+    inc ecx
+    test eax,eax
+    jnz .cl_conv
+    mov r8d,ecx
+.cl_write:
+    pop rdx
+    mov [rdi],dl
+    inc rdi
+    dec ecx
+    jnz .cl_write
+    mov byte [rdi],0
+    ; content-length pointer at out+88: base | ((digits+1) << 35)
+    mov eax,r8d
+    inc eax
+    mov rdx,rax
+    shl rdx,35
+    mov rax,0x0000000200000041
+    or rax,rdx
+    mov [r12+88],rax
+    mov eax,232
+    add rsp,32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+align 8, db 0
+capnp_connect_response_meta_tpl:
+    db 0x0a,0x36,0xcd,0x12,0xa1,0x3e,0x30,0x31,0x00,0x00,0x00,0x00,0x1b,0x00,0x00,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x01,0x00,0x00,0x00,0x37,0x00,0x00,0x00,0x0c,0x00,0x00,0x00,0x00,0x00,0x02,0x00
+    db 0x15,0x00,0x00,0x00,0x5a,0x00,0x00,0x00,0x19,0x00,0x00,0x00,0x22,0x00,0x00,0x00
+    db 0x19,0x00,0x00,0x00,0xc2,0x00,0x00,0x00,0x21,0x00,0x00,0x00,0x02,0x00,0x00,0x00
+    db 0x35,0x00,0x00,0x00,0xd2,0x00,0x00,0x00,0x41,0x00,0x00,0x00,0x02,0x00,0x00,0x00
+    db 0x48,0x74,0x74,0x70,0x53,0x74,0x61,0x74,0x75,0x73,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x32,0x30,0x30,0x00,0x00,0x00,0x00,0x00,0x48,0x74,0x74,0x70,0x48,0x65,0x61,0x64
+    db 0x65,0x72,0x3a,0x43,0x6f,0x6e,0x74,0x65,0x6e,0x74,0x2d,0x54,0x79,0x70,0x65,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x48,0x74,0x74,0x70,0x48,0x65,0x61,0x64,0x65,0x72,0x3a,0x43,0x6f,0x6e,0x74,0x65
+    db 0x6e,0x74,0x2d,0x4c,0x65,0x6e,0x67,0x74,0x68,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x32,0x34,0x00,0x00,0x00,0x00,0x00,0x00
+
 align 8, db 0
 capnp_connect_response_tpl:
     db 0x0a,0x36,0xcd,0x12,0xa1,0x3e,0x30,0x31,0x00,0x00,0x00,0x00,0x17,0x00,0x00,0x00
@@ -3080,6 +3249,7 @@ quic_off2:
     dd QUIC_CTX.data_replied, QUIC_CTX.data_tx_offset
     dd QUIC_CTX.ed_rx, QUIC_CTX.ed_rx_len, QUIC_CTX.ed_stream_id
     dd QUIC_CTX.ed_parsed, QUIC_CTX.ed_tx_offset
+    dd QUIC_CTX.data_fin_tx
     dd 0xffffffff
 
 ; ---------------------------------------------------------------------------

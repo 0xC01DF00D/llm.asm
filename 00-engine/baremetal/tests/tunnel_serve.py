@@ -26,6 +26,60 @@ import test_tunnel as T
 SYM_NAMES = T.SYM_NAMES
 
 
+
+def _capnp_text(seg, pidx):
+    """Read a capnp Text field at pointer word index pidx."""
+    w = struct.unpack_from("<Q", seg, pidx * 8)[0]
+    if w == 0:
+        return ""
+    if (w & 3) != 1:
+        return ""
+    off = ((w >> 2) & 0x3FFFFFFF)
+    if off & 0x20000000:
+        off -= 0x40000000
+    cnt = w >> 35
+    start = (pidx + 1 + off) * 8
+    return seg[start:start + max(cnt - 1, 0)].decode("utf-8", "replace")
+
+
+def parse_connect_request(buf):
+    """Parse the ConnectRequest capnp message from data-stream bytes.
+
+    Returns (dest, metadata_dict, body_offset).
+    """
+    assert buf[:6] == b"\x0a\x36\xcd\x12\xa1\x3e", "bad preamble"
+    msg = buf[8:]
+    nseg = struct.unpack_from("<I", msg, 0)[0] + 1
+    sizes = [struct.unpack_from("<I", msg, 4 + 4 * i)[0] for i in range(nseg)]
+    hdr = (4 + 4 * nseg + 7) & ~7
+    seg = msg[hdr:hdr + 8 * sizes[0]]
+    total = 8 + hdr + 8 * sum(sizes)
+
+    def word(i):
+        return struct.unpack_from("<Q", seg, i * 8)[0]
+
+    w0 = word(0)
+    assert (w0 & 3) == 0, "root is not a struct"
+    so = (w0 >> 2) & 0x3FFFFFFF
+    s = 1 + so
+    ds = (w0 >> 32) & 0xFFFF
+    dest = _capnp_text(seg, s + ds)
+    md = {}
+    w = word(s + ds + 1)
+    if w and (w & 3) == 1:
+        off = (w >> 2) & 0x3FFFFFFF
+        tagi = s + ds + 2 + off
+        tag = word(tagi)
+        cnt = (tag >> 2) & 0x3FFFFFFF
+        eds = (tag >> 32) & 0xFFFF
+        eps = (tag >> 48) & 0xFFFF
+        base = tagi + 1
+        for i in range(cnt):
+            e = base + i * (eds + eps)
+            md[_capnp_text(seg, e + eds)] = _capnp_text(seg, e + eds + 1)
+    return dest, md, total
+
+
 class Conn:
     def __init__(self, token, vm=None, conn_index=0):
         T.SYM_NAMES = SYM_NAMES
@@ -41,7 +95,7 @@ class Conn:
         self.O_TXOFF = self.O_SRX_LEN + 8
         self.O_TSTATE = self.tls_off[0]
         # stream state offsets from the NASM quic_off2 table
-        self.q2 = T.table(vm, "quic_off2", 11)
+        self.q2 = T.table(vm, "quic_off2", 12)
         self.O_ACK_PENDING = self.q2[0]
         self.O_DATA_RX = self.q2[1]
         self.O_DATA_RX_LEN = self.q2[2]
@@ -53,6 +107,16 @@ class Conn:
         self.O_ED_STREAM_ID = self.q2[8]
         self.O_ED_PARSED = self.q2[9]
         self.O_ED_TX_OFFSET = self.q2[10]
+        self.O_DATA_FIN_TX = self.q2[11]
+        origin = os.environ.get("ORIGIN", "10.0.0.203:47832")
+        self.origin_host, _, port = origin.partition(":")
+        self.origin_port = int(port or "80")
+        self.databuf = vm.scratch
+        vm.scratch += 0x1000
+        self.ctbuf = vm.scratch
+        vm.scratch += 0x100
+        self.respbuf = vm.scratch
+        vm.scratch += 0x200
 
         rnd = vm.buf(os.urandom(56))
         sni = vm.buf(b"quic.cftunnel.com")
@@ -189,27 +253,20 @@ class Conn:
             replied = struct.unpack(
                 "<I", vm.rd(self.quic_ctx + self.O_DATA_REPLIED, 4))[0]
             if not replied:
-                sid = struct.unpack(
-                    "<Q", vm.rd(self.quic_ctx + self.O_DATA_STREAM_ID, 8))[0]
-                raw = vm.rd(self.quic_ctx + self.O_DATA_RX, dl)
-                print(f"  [conn {self.idx} stream {sid}] request {dl}B")
-                try:
-                    dec = raw[8:]
-                    nseg = struct.unpack_from("<I", dec, 0)[0] + 1
-                    sizes = [struct.unpack_from("<I", dec, 4 + 4*i)[0]
-                             for i in range(nseg)]
-                    print(f"    capnp {nseg} segs, sizes={sizes}")
-                    import re
-                    m = re.findall(rb'[ -~]{4,}', dec)
-                    for s in m[:8]:
-                        print(f"    text: {s.decode('utf-8','replace')}")
-                except Exception as e:
-                    print("    (parse:", e, ")")
-                n = vm.call("quic_service_data_stream", self.quic_ctx,
-                            self.out, 2048)
-                if n > 0:
-                    self.send(vm.rd(self.out, n))
-                    print(f"    -> replied ({n}B packet)")
+                total = vm.call("quic_connect_request_size", self.quic_ctx)
+                if total > 0:
+                    raw = vm.rd(self.quic_ctx + self.O_DATA_RX, dl)
+                    dest, md, _ = parse_connect_request(raw[:total])
+                    clen = int(md.get("HttpHeader:Content-Length", "0") or 0)
+                    if dl >= total + clen:
+                        sid = struct.unpack(
+                            "<Q", vm.rd(self.quic_ctx + self.O_DATA_STREAM_ID,
+                                        8))[0]
+                        print(f"  [conn {self.idx} stream {sid}] "
+                              f"{md.get('HttpMethod', 'GET')} {dest} "
+                              f"({clen}B body)")
+                        self.proxy_request(dest, md,
+                                           raw[total:total + clen])
         # answer capnp RPC calls on the edge-opened RPC stream
         en = vm.call("quic_service_edge_rpc", self.quic_ctx, self.out, 2048)
         if en > 0:
@@ -222,6 +279,77 @@ class Conn:
                         0, 0, 0)
             if n > 0:
                 self.send(vm.rd(self.out, n))
+
+    def proxy_request(self, dest, md, body):
+        """Forward the tunneled HTTP request to the origin and reply."""
+        import http.client
+        from urllib.parse import urlsplit
+        u = urlsplit(dest)
+        path = u.path or "/"
+        if u.query:
+            path += "?" + u.query
+        method = md.get("HttpMethod", "GET")
+        headers = {}
+        for k, v in md.items():
+            if k.startswith("HttpHeader:"):
+                name = k[len("HttpHeader:"):]
+                if name.lower() in ("host", "connection", "content-length",
+                                    "transfer-encoding", "accept-encoding"):
+                    continue
+                headers[name] = v
+        headers["Accept-Encoding"] = "identity"
+        try:
+            conn = http.client.HTTPConnection(self.origin_host,
+                                              self.origin_port, timeout=180)
+            conn.request(method, path, body=body or None, headers=headers)
+            r = conn.getresponse()
+            rbody = r.read()
+            ctype = r.getheader("Content-Type") or "application/octet-stream"
+            status = r.status
+            conn.close()
+        except Exception as e:
+            rbody = str(e).encode()
+            ctype = "text/plain"
+            status = 502
+        print(f"    [conn {self.idx}] origin -> {status} {ctype} "
+              f"({len(rbody)}B)")
+        self.send_response(status, ctype, rbody)
+
+    def send_response(self, status, ctype, body):
+        """Send the ConnectResponse, then the body chunks with FIN."""
+        vm = self.vm
+        ctb = ctype.encode()[:47]
+        vm.uc.mem_write(self.ctbuf, ctb)
+        n = vm.call("quic_build_connect_response_meta", self.respbuf, status,
+                    self.ctbuf, len(ctb), len(body))
+        if n <= 0:
+            return
+        sid = struct.unpack(
+            "<Q", vm.rd(self.quic_ctx + self.O_DATA_STREAM_ID, 8))[0]
+        fin = 1 if len(body) == 0 else 0
+        vm.uc.mem_write(self.quic_ctx + self.O_DATA_FIN_TX,
+                        struct.pack("<I", fin))
+        pn = vm.call("quic_build_1rtt", self.quic_ctx, self.out, 2048,
+                     self.respbuf, n, sid)
+        if pn <= 0:
+            return
+        self.send(vm.rd(self.out, pn))
+        off = 0
+        CH = 1000
+        while off < len(body):
+            chunk = body[off:off + CH]
+            last = off + len(chunk) >= len(body)
+            vm.uc.mem_write(self.quic_ctx + self.O_DATA_FIN_TX,
+                            struct.pack("<I", 1 if last else 0))
+            vm.uc.mem_write(self.databuf, chunk)
+            n = vm.call("quic_build_1rtt", self.quic_ctx, self.out, 2048,
+                        self.databuf, len(chunk), sid)
+            if n <= 0:
+                break
+            self.send(vm.rd(self.out, n))
+            off += len(chunk)
+        vm.uc.mem_write(self.quic_ctx + self.O_DATA_REPLIED,
+                        struct.pack("<I", 1))
 
     def ping(self):
         """Keepalive PING (also flushes nothing else when idle)."""
