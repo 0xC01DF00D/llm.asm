@@ -16,10 +16,10 @@ kv_cover:
     je .done
     cmp byte [kv_q8],0
     je .cv_std
-    ; int8 KV row: kvwidth bytes + 2 bytes per 64-value group (kvwidth/32)
+    ; int8 KV row: kvwidth bytes + 2 bytes per 32-value group (kvwidth/16)
     mov rdi,[kvwidth]
     mov rax,rdi
-    shr rax,5
+    shr rax,4
     add rdi,rax
     jmp .cv_have
 .cv_std:
