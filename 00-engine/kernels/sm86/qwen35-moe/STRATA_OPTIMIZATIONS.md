@@ -136,6 +136,15 @@ Guards to relax once the kernels exist:
   - `host_graph.asm:6761-7080` kernel selection (kv_half checks)
 
 ### 2. KVA — approximate late-layer state for long cold prompts
+> **llm.asm assessment**: KVA is specific to a 48-layer / 512-expert shape and is an
+> approximation whose quality was measured on that model (split 36, 2048-token tail).
+> In llm.asm the late layers' KV/GDN state is built by the same layered prefill
+> (`host_graph.asm` layer loop → `k_delta_wy` / `conv4` / attention QK), so a state-only
+> mode means skipping the attention output projection and the whole MoE half for
+> non-final positions of a chunk while keeping the GDN conv+recurrence and KV/indexer
+> stores. Needs a GPU quality run (logits on the final positions) before it can be
+> enabled; not attempted here.
+
 
 - Strata: `docs/KVA.md` (`STRATA_KVA=1`, opt-in, approximate).
 - Idea: prefill a long prompt exactly through the early layers; for the late
@@ -149,6 +158,10 @@ Guards to relax once the kernels exist:
   final positions only.
 
 ### 3. `--prefill-head-alias` — lend the output head's VRAM to the prompt path
+> **llm.asm assessment**: does not map — llm.asm's weights (including `lm_head`) are
+> GGUF-bound VRAM buffers allocated once at load (`host_graph.asm` `lm_head`); there is no
+> unload/reload path for the head and no slot-based expert cache to lend. N/A.
+
 
 - Strata: `docs/PREFILL_HEAD_ALIAS.md` (head and prompt buffers never live at
   the same time; unload the head during prefill, reinstantiate before decode).
@@ -157,6 +170,11 @@ Guards to relax once the kernels exist:
 - Payoff: bigger prefill chunks with the ~2 GB free VRAM on the 3090.
 
 ### 4. EXPDEC-style shared-memory staging for grouped verify-window experts
+> **llm.asm assessment**: the premise (per-entry activation re-read from global) does not
+> hold in our verify kernels: `kernels_iq.inc` / `kernels_gsq_verify.inc`
+> (`VERIFY_IQ_ROWS`) load the activation words into registers once per slot loop and only
+> the weight block (`S_LDG_E_128 (R56+…), R30`) is fetched per entry. N/A for now.
+
 
 - Strata: `docs/EXPERTDEC.md` — stage the group's activation blocks in shared
   memory in a bank-conflict-free layout instead of re-reading them per expert
@@ -165,6 +183,11 @@ Guards to relax once the kernels exist:
   (`kernels_gsq_*.inc`, `kernels_iq.inc`, `host_gsq_stream.inc`).
 
 ### 5. MMVQ interleaved small-batch matvec + rows-per-warp tables
+> **llm.asm assessment**: our small-batch paths are hand-written SM86 SASS GEMV kernels
+> (`kernels_decode.asm`, `kernels_batch_wide.inc`) with their own row/warp decomposition;
+> an "interleaved q8_1 activation copy" plus a rows-per-warp table would need a new
+> activation layout and a measured table per shape — only useful with GPU timing.
+
 
 - Strata: `docs/MMVQ_IL_TABLE.md` — interleaved q8_1 activation copy; a
   table of rows-per-warp by (quant, token count 2–8, matrix row count).
@@ -172,6 +195,12 @@ Guards to relax once the kernels exist:
   MTP verify window.
 
 ### 6. Prompt-lookup / suffix drafting (+ optional DFlash-2 drafter)
+> **llm.asm assessment**: draft tokens are only proposals verified by the target model
+> (`mtp_decode_step_and_head`, `host_qwen4.asm`: `mtp_vtoks[0..K]` → verify pool →
+> prefix accept), so a lookup source is numerically safe. It needs a token-history buffer
+> for the session (chat: `text_ids` only holds the prompt; server: `slot_ids`) and a
+> backward match search before step 2 (`mtp_run_static_draft`). Not implemented yet.
+
 
 - Strata: `docs/HOW_IT_WORKS.md` — when the reply repeats the context (code
   edits, quoted text) draft up to 5 tokens copied from earlier in the
@@ -181,6 +210,13 @@ Guards to relax once the kernels exist:
 - Optional bigger lift: external trained drafter (DFlash-2).
 
 ### 7. Prompt-cache checkpoint policies
+> **llm.asm assessment**: our prefix cache (`serve_prefix.inc`) keeps two endpoints
+> (last full prompt + previous branch point, restored by exact token-ID prefix match) and
+> the paged radix cache (`kv_radix.inc`, Q4_RADIX) keeps per-block nodes — there is no
+> periodic "every N tokens" checkpoint schedule that `--prompt-cache-tail` /
+> `STRATA_CACHE_MESSAGE_BOUNDARY` would refine. The message-boundary case is largely
+> covered by the `parent` endpoint. N/A without a different checkpoint model.
+
 
 - Strata: `docs/PROMPT_CACHE_TAIL.md` (extra checkpoint at the chunk boundary
   nearest the prompt end) and `docs/MESSAGE_BOUNDARY_CACHE.md` (checkpoint at
@@ -188,6 +224,13 @@ Guards to relax once the kernels exist:
 - llm.asm: `kv_checkpoint.inc`, `kv_radix.inc`, `serve_prefix.inc`.
 
 ### 8. QSAROWS — queries in registers in the QSA decode block-score kernel
+> **llm.asm assessment**: the QSA indexer score kernel `k_idx_score_tile`
+> (`kernels_qwen4.asm`) stages 64 K vectors in smem (260-byte rows) and streams the query
+> rows from smem in its c-loop; the decode QSA attention kernels (`kernels_attention.asm`)
+> already keep the scaled queries in registers (R96..R159). The Strata kernel shape (a
+> 64-register rows kernel for ≤ 4 queries) does not exist here; a port would be a new
+> kernel for the indexer tile scoring.
+
 
 - Strata: `docs/QSAROWS.md` — keep the verify window's queries in registers
   instead of re-reading them from shared memory per key block.
