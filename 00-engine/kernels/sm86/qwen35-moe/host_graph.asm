@@ -6823,6 +6823,10 @@ emit_one_layer:
     mov eax,k_qk_norm_rope_kv_half
     cmp byte [kv_half],0
     cmovne edi,eax
+    cmp byte [kv_q8],0
+    je .fa_qk_std
+    mov edi,k_qk_norm_rope_kv_q8
+.fa_qk_std:
     OP_EX edi,rsi,128,48,1024
 %ifdef SASS_SM120
 .fa_qk_done:
