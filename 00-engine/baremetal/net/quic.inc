@@ -185,6 +185,12 @@ struc QUIC_CTX
     .data_stream_fin: resd 1
     .data_replied:    resd 1
     .data_tx_offset:  resq 1
+    ; edge-opened RPC control stream (signature 52 BB 82 5C DB 65)
+    .ed_rx:           resb 4096
+    .ed_rx_len:       resq 1
+    .ed_stream_id:    resq 1
+    ; set when the data-stream response is complete (STREAM FIN)
+    .data_fin_tx:     resd 1
     .agc:      resb 320   ; embedded AES-GCM context
 endstruc
 
@@ -623,15 +629,56 @@ quic_process_frames:
     mov dword [rbx+QUIC_CTX.rx_stream_fin],1
     jmp .loop
 .st_data_stream:
-    ; ---- edge-initiated data stream ----
-    ; A new stream id resets the per-stream receive state.
+    ; ---- edge-initiated stream ----
+    ; Classify by the first payload bytes at offset 0:
+    ;   0A 36 CD 12 = data stream (HTTP request); anything else is treated
+    ;   as the edge's RPC control stream (52 BB 82 5C DB 65 ...), which is
+    ;   collected separately and ignored.
     mov rax,[rsp+56]
+    cmp rax,[rbx+QUIC_CTX.ed_stream_id]
+    je .st_ed_stream
     cmp rax,[rbx+QUIC_CTX.data_stream_id]
     je .st_ds_same
+    ; new stream: inspect the first bytes if we have them at offset 0
+    cmp qword [rsp+64],0
+    jne .st_ds_new
+    cmp qword [rsp+72],4
+    jb .st_ds_new
+    mov eax,[r12]
+    cmp eax,0x12cd360a
+    je .st_ds_new
+    ; ---- edge RPC control stream ----
+    mov rax,[rsp+56]
+    mov [rbx+QUIC_CTX.ed_stream_id],rax
+    mov qword [rbx+QUIC_CTX.ed_rx_len],0
+    jmp .st_ed_stream
+.st_ds_new:
+    mov rax,[rsp+56]
     mov [rbx+QUIC_CTX.data_stream_id],rax
+    mov dword [rbx+QUIC_CTX.data_fin_tx],0
     mov qword [rbx+QUIC_CTX.data_rx_len],0
     mov dword [rbx+QUIC_CTX.data_replied],0
     mov qword [rbx+QUIC_CTX.data_tx_offset],0
+    jmp .st_ds_same
+.st_ed_stream:
+    ; ---- collect the edge RPC stream (ignored) ----
+    mov rax,[rsp+64]
+    add rax,[rsp+72]
+    cmp rax,4096
+    ja .st_skip
+    lea rdi,[rbx+QUIC_CTX.ed_rx]
+    add rdi,[rsp+64]
+    mov rsi,r12
+    mov rcx,[rsp+72]
+    mov r13,rcx
+    rep movsb
+    add r12,r13
+    mov rax,[rsp+64]
+    add rax,r13
+    cmp rax,[rbx+QUIC_CTX.ed_rx_len]
+    jbe .loop
+    mov [rbx+QUIC_CTX.ed_rx_len],rax
+    jmp .loop
 .st_ds_same:
     lea rdi,[rbx+QUIC_CTX.data_rx]
     add rdi,[rsp+64]
@@ -2482,6 +2529,13 @@ quic_build_1rtt:
     jz .b1rtt_no_off
     mov byte [r14],0x0e            ; STREAM with OFF+LEN
 .b1rtt_no_off:
+    ; FIN when the data-stream response is complete (non-control stream)
+    cmp qword [rsp+84],0
+    je .b1rtt_no_fin
+    cmp dword [rbx+QUIC_CTX.data_fin_tx],0
+    je .b1rtt_no_fin
+    or byte [r14],0x01
+.b1rtt_no_fin:
     inc r14
     mov rdi,r14
     mov rsi,[rsp+84]               ; stream id
@@ -2955,6 +3009,7 @@ quic_service_data_stream:
     lea rsi, [capnp_http_body]
     mov ecx, capnp_http_body_len
     rep movsb
+    mov dword [rbx+QUIC_CTX.data_fin_tx],1   ; FIN after the body
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
