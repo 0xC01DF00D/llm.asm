@@ -193,7 +193,10 @@ bm_qwen35_entry:
 %endif
 %ifdef BM_LOOKUP_DRAFTS
     mov byte [mtp_lookup_on],1
+%else
+    mov byte [mtp_lookup_on],0
 %endif
+    mov byte [attn_mode],0
     mov dword [device],0
 %ifdef BM_MAX_SEQ
     mov qword [max_seq],BM_MAX_SEQ      ; explicit context (graph_init sizes the indexer for it)
