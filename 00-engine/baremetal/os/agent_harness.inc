@@ -3132,6 +3132,7 @@ os_main_run:
     ; /unlock: exit the chat; ga102_run_qwen35 sees gpu_relaunch and ga10x_probe
     ; re-runs FWSEC-FRTS -> M2 -> qwen35 with the unlock forced (FLR blanks the
     ; display, the HUD/TUN/TENSOR lines still render to the framebuffer).
+    ; Confirm first: the screen goes dark with no on-screen way back.
     lea rdi,[agent_input_buf]
     lea rsi,[k_os_c_unlock]
     call tc_streq
@@ -3139,10 +3140,36 @@ os_main_run:
     jz .run_prompt
     mov edi,CTAG_AMBER
     call wm_chat_set_tag
+    lea rdi,[k_os_unlock_warn]
+    call wm_chat_puts
+    lea rdi,[agent_input_buf]
+    mov esi,1020
+    call wm_read_chat_line
+    test rax,rax
+    jz .unlock_cancel
+    lea rdi,[agent_input_buf]
+    lea rsi,[k_os_yes]
+    call tc_streq
+    test eax,eax
+    jnz .unlock_go
+    lea rdi,[agent_input_buf]
+    lea rsi,[k_os_y]
+    call tc_streq
+    test eax,eax
+    jz .unlock_cancel
+.unlock_go:
+    mov edi,CTAG_AMBER
+    call wm_chat_set_tag
     lea rdi,[k_os_unlock_msg]
     call wm_chat_puts
     mov dword [gpu_relaunch],1
     jmp .os_exit
+.unlock_cancel:
+    mov edi,CTAG_MUTED
+    call wm_chat_set_tag
+    lea rdi,[k_os_unlock_cancel]
+    call wm_chat_puts
+    jmp .os_lp
 
 .run_prompt:
     lea rdi,[agent_input_buf]

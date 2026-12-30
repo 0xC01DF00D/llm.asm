@@ -576,3 +576,9 @@ k_os_c_reboot:     db '/reboot',0
 k_os_c_shutdown:   db '/shutdown',0
 k_os_c_unlock:     db '/unlock',0
 k_os_unlock_msg:   db 'GPU tensor unlock: forced FLR + GPU re-init (display goes dark).',10,0
+k_os_unlock_warn:  db 'Are you sure? /unlock runs a GPU FLR + GPU re-init: you will lose screen access.',10
+                   db 'Please verify the model is reachable over HTTP (GET /v1/models, /screenshot) before proceeding.',10
+                   db 'Type yes to proceed, anything else cancels:',10,0
+k_os_unlock_cancel: db 'Cancelled: GPU unlock not performed.',10,0
+k_os_yes:          db 'yes',0
+k_os_y:            db 'y',0
