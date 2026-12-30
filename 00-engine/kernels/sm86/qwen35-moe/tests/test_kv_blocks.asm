@@ -6,6 +6,7 @@ section .data
 nlayer: dq 3
 kvwidth: dq 512
 kv_half: db 1
+kv_q8: db 0
 mtp_ready: db 0
 section .bss
 layers: resb 960

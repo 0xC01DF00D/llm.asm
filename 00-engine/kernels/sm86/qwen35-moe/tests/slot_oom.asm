@@ -10,6 +10,7 @@ section .data
 nlayer: dq 1
 kvwidth: dq 512
 kv_half: db 1
+kv_q8: db 0
 mtp_ready: db 0
 q4_has_indexer: db 0
 remaining: dd 2

@@ -18,6 +18,7 @@ conv_bytes: dq 16
 ssm_bytes: dq 32
 kvwidth: dq 4
 kv_half: db 0
+kv_q8: db 0
 mtp_ready: db 0
 q4_has_indexer: db 1
 sR: dq residual
