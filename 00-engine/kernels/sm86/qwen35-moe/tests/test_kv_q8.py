@@ -454,9 +454,9 @@ class KvWriteQ8Test(unittest.TestCase):
             raise unittest.SkipTest(f"build {OBJ} first")
         cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
 
-    def _run(self, name, rope_dim, seed=71, nhead=1, nkv=1):
+    def _run(self, name, rope_dim, seed=71, nhead=1, nkv=1, hdim=256):
         rng = np.random.default_rng(seed)
-        hdim, B = 256, 1
+        B = 1
         qwidth, kvwidth = nhead * hdim, nkv * hdim
         sqkv = rng.normal(0, 1, (B, 2 * qwidth)).astype(np.float32)
         sk = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
@@ -508,10 +508,10 @@ class KvWriteQ8Test(unittest.TestCase):
         s = np.frombuffer(buf[kvwidth:stride], np.float16).astype(np.float32)
         return (c.reshape(kvwidth // 32, 32) * s[:, None]).reshape(-1)
 
-    def _check(self, rope_dim, nhead=1, nkv=1):
-        kvwidth = nkv * 256
-        kf, vf, qf = self._run("k_qk_norm_rope_kv_half", rope_dim, nhead=nhead, nkv=nkv)
-        kq, vq, qq = self._run("k_qk_norm_rope_kv_q8", rope_dim, nhead=nhead, nkv=nkv)
+    def _check(self, rope_dim, nhead=1, nkv=1, hdim=256):
+        kvwidth = nkv * hdim
+        kf, vf, qf = self._run("k_qk_norm_rope_kv_half", rope_dim, nhead=nhead, nkv=nkv, hdim=hdim)
+        kq, vq, qq = self._run("k_qk_norm_rope_kv_q8", rope_dim, nhead=nhead, nkv=nkv, hdim=hdim)
         Kf = np.frombuffer(kf[:kvwidth * 2], np.float16).astype(np.float32)
         Vf = np.frombuffer(vf[:kvwidth * 2], np.float16).astype(np.float32)
         np.testing.assert_array_equal(qq, qf)
@@ -531,6 +531,10 @@ class KvWriteQ8Test(unittest.TestCase):
 
     def test_write_q8_multihead_rope128(self):
         self._check(128, nhead=8, nkv=2)
+
+    def test_write_q8_hdim128(self):
+        # hdim 128: no high half (P4 false) -- four 32-value groups per head
+        self._check(64, nhead=4, nkv=2, hdim=128)
 
 
 class SparseQ8Test(unittest.TestCase):

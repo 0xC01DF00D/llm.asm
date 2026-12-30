@@ -9513,6 +9513,13 @@ decode_step_and_head:
     mov eax,edi
     cmp rax,[vocab]
     jae bad_vocab
+    ; prompt-lookup drafting: keep the token history by position
+    mov rcx,[position]
+    cmp rcx,65536
+    jae .no_hist
+    lea rdx,[sample_history]
+    mov [rdx+rcx*4],edi
+.no_hist:
     cmp byte [mtp_ready],0
     je .single
     cmp dword [temperature],0
@@ -9604,6 +9611,30 @@ forward:
     inc ecx
     cmp ecx,edx
     jb .ids
+    ; prompt-lookup drafting: keep the chunk's tokens by position
+    push rcx
+    push r9
+    push r10
+    push r11
+    mov rax,[position]
+    lea r9,[sample_history]
+    xor ecx,ecx
+.rec_lp:
+    cmp rcx,rdx
+    jae .rec_done
+    mov r10,rax
+    add r10,rcx
+    cmp r10,65536
+    jae .rec_done
+    mov r11d,[rsi+rcx*4]
+    mov [r9+r10*4],r11d
+    inc ecx
+    jmp .rec_lp
+.rec_done:
+    pop r11
+    pop r10
+    pop r9
+    pop rcx
     mov [batch],rdx
     mov [mtp_fwd_ids],rsi
     mov [mtp_fwd_n],edx

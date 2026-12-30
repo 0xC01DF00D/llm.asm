@@ -3114,7 +3114,12 @@ KERNEL %1
     S_ISETP_U32_R       CMP_GE, P1, R22, R13, CTRL_YLD(13)
     S_SHL_I             R23, R22, 2, CTRL_ALU(6)
     S_STS               R20, 0, R26, CTRL_ALU(1), PRED_P0
-    S_STS               R23, 0, R27, CTRL_ALU(1), PRED_P1
+    ; hi element exists only for hdim == 256 (P4)
+    S_MOV_I             R24, 0, CTRL_ALU(1)
+    S_MOV_I             R24, 1, CTRL_ALU(1), PRED_P1
+    S_MOV_I             R24, 0, CTRL_ALU(6), PRED_NP4
+    S_ISETP_U32_I       CMP_NE, P5, R24, 0, CTRL_YLD(13)
+    S_STS               R23, 0, R27, CTRL_ALU(1), PRED_P5
 .qkr_q8_sync:
     S_BAR_SYNC          CTRL_ALU(6)
     S_IADD3_I           R22, R0, 128, RZ, CTRL_ALU(6)

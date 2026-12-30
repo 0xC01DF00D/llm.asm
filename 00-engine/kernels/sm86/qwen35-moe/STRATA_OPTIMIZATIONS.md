@@ -216,9 +216,17 @@ Guards to relax once the kernels exist:
 ### 6. Prompt-lookup / suffix drafting (+ optional DFlash-2 drafter)
 > **llm.asm assessment**: draft tokens are only proposals verified by the target model
 > (`mtp_decode_step_and_head`, `host_qwen4.asm`: `mtp_vtoks[0..K]` → verify pool →
-> prefix accept), so a lookup source is numerically safe. It needs a token-history buffer
-> for the session (chat: `text_ids` only holds the prompt; server: `slot_ids`) and a
-> backward match search before step 2 (`mtp_run_static_draft`). Not implemented yet.
+> prefix accept), so a lookup source is numerically safe.
+>
+> **Implemented (opt-in)**: `mtp_lookup.inc` / `mtp_lookup_drafts` — most recent
+> earlier occurrence of the last 4 tokens (window 4096) → up to MTP_K following
+> tokens become the verify drafts. Token history is kept in `sample_history` by
+> `decode_step_and_head` and `forward`. The draft-layer forwards still run, so the
+> draft KV stays in sync. Enabled with `--lookup-drafts` (CLI) or
+> `SASS_DEFINES=-DBM_LOOKUP_DRAFTS` (EFI image); off by default.
+> `make test-lookup-drafts` checks the helper against a Python reference (203 cases).
+> Still open: skipping the draft forwards when lookup hits (needs a cheap draft-KV
+> refill) and measuring acceptance on the 3090.
 
 
 - Strata: `docs/HOW_IT_WORKS.md` — when the reply repeats the context (code

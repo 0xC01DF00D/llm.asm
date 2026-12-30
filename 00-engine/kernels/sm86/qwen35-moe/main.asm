@@ -213,7 +213,7 @@ usage: db 'qwen35/qwen4 -m MODEL --gpu N [-p TEXT | --chat | --token ID | --inpu
 %ifdef GSQ_MMQ
     db '  [--mtp | --no-mtp] (--mtp: indexed Qwen4 IQ + PLE, greedy KV)',10
 %endif
-    db '  [--raw] [--no-think] [--tokens] [--max-seq N] [--kv-fp16 | --kv-fp32 | --kv-int8]',10
+    db '  [--raw] [--no-think] [--tokens] [--max-seq N] [--kv-fp16 | --kv-fp32 | --kv-int8] [--lookup-drafts]',10
     db '  [--prefill-chunk N] [--prefill-imma | --prefill-hmma] [--no-kq-gemm]',10
     db '  [--temp T] [--top-k K] [--top-p P] [--seed N] [--repeat-penalty R]',10
 %ifdef Q4_MIXED
@@ -234,6 +234,7 @@ repeat_opt: db '--repeat-penalty',0
 half_opt: db '--kv-fp16',0
 single_opt: db '--kv-fp32',0
 int8_opt: db '--kv-int8',0
+lookup_opt: db '--lookup-drafts',0
 err_kv_int8: db 'error: --kv-int8: int8 KV kernels are not wired yet (STRATA_OPTIMIZATIONS.md item 1)',10,0
 err_kv_int8_q4b: db 'error: --kv-int8 is not supported with Q4_BLOCKS (paged KV) builds',10,0
 err_kv_int8_sm120: db 'error: --kv-int8: int8 KV is SM86-only (SM120 kernels use their own FP16 KV path)',10,0
@@ -313,6 +314,7 @@ _start:
     OPTION half_opt,.half
     OPTION single_opt,.single
     OPTION int8_opt,.int8
+    OPTION lookup_opt,.lookup
     OPTION m_opt,.model
     OPTION model_opt,.model
     OPTION ple_gguf_opt,.ple_gguf
@@ -395,6 +397,9 @@ _start:
 .int8:
     mov byte [kv_q8],1
     mov byte [kv_half],1
+    jmp .options
+.lookup:
+    mov byte [mtp_lookup_on],1
     jmp .options
 .input_ids:
     call next_option

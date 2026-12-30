@@ -98,6 +98,7 @@ gsq_mtp:        resb 1             ; explicit opt-in, including in test adapters
 mtp_ready:      resb 1
 mtp_verify_snap: resb 1
 mtp_has_R:      resb 1
+mtp_lookup_on:  resb 1             ; --lookup-drafts / BM_LOOKUP_DRAFTS
 cur_gdn_idx:    resd 1
 mtp_n_layers:   resq 1
 mtp_enorm_t:    resq 1
@@ -2710,6 +2711,9 @@ mtp_run_static_draft:
     pop rbx
     ret
 
+
+%include "mtp_lookup.inc"
+
 ; ============================================================================
 ; MTP Speculative Decode: EDI = input token ID -> EAX = next greedy token ID.
 ; ============================================================================
@@ -2782,6 +2786,13 @@ mtp_decode_step_and_head:
     call mtp_run_static_draft
     mov [mtp_vtoks+12],eax          ; d3
 %endif
+
+    ; Optional prompt-lookup drafts override the leading proposals (the draft
+    ; forwards above still ran, so the draft-layer KV stays in sync).
+    cmp byte [mtp_lookup_on],0
+    je .mtp_no_lookup
+    call mtp_lookup_drafts
+.mtp_no_lookup:
 
     ; 3. Record ple_prev snapshots before staging PLE for [tok_0, d1..dK]
     mov eax,[ple_prev+4]

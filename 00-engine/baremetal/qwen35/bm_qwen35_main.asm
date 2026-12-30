@@ -187,6 +187,9 @@ bm_qwen35_entry:
 %else
     mov byte [kv_q8],0
 %endif
+%ifdef BM_LOOKUP_DRAFTS
+    mov byte [mtp_lookup_on],1
+%endif
     mov dword [device],0
     mov qword [max_seq],8192
     mov qword [gen_count],192

@@ -99,6 +99,12 @@ test-slot-prompt:
 test-kv-q8: $(BUILD)/kernels.o
 	python3 -B tests/test_kv_q8.py
 
+.PHONY: test-lookup-drafts
+test-lookup-drafts: tests/test_lookup_drafts.asm mtp_lookup.inc | $(BUILD)
+	$(ASM) -o $(BUILD)/lookup.o tests/test_lookup_drafts.asm
+	ld -static -nostdlib -o $(BUILD)/lookup $(BUILD)/lookup.o
+	python3 -B tests/test_lookup_drafts.py $(BUILD)/lookup
+
 $(BUILD)/slot-prompt: tests/slot_prompt.asm $(BUILD)/qwen35
 	$(ASM) -o $@.o $<
 	ld -static -nostdlib -z noexecstack -e check_slot_prompt -o $@ $@.o $(filter-out $(BUILD)/main.o,$(OBJS)) $(BUILD)/scheduler.o
