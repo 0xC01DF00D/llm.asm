@@ -2,6 +2,8 @@
 ; 256 consecutive token rows in every attention layer, K followed by V.
 ; [state_ptrs] points at the slot's stable VRAM pointer table, not the data.
 %define KV_NBLOCKS 256               ; 65536 positions per slot
+%define KV_Q8_GROUP 64                ; int8 KV: one fp16 scale per 64 values
+%define KV_Q8_ROW_EXTRA_SHIFT 5       ; extra bytes per row = kvwidth >> 5 (= 2 bytes per group)
 %ifdef Q4_MIXED
 %include "slot_limit.inc"
 %define KV_OWNERS SLOT_MAX
