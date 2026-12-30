@@ -297,6 +297,17 @@ class Conn:
                                     "transfer-encoding", "accept-encoding"):
                     continue
                 headers[name] = v
+        # optional connector-side API-key gate (env API_KEY)
+        expected = os.environ.get("API_KEY")
+        if expected:
+            auth = md.get("HttpHeader:Authorization", "")
+            xkey = md.get("HttpHeader:X-Api-Key", "")
+            ok = auth in ("Bearer " + expected, expected) or xkey == expected
+            if not ok:
+                print(f"    [conn {self.idx}] 401 (no/invalid API key)")
+                self.send_response(401, "application/json",
+                                   b'{"error":"Invalid API key"}')
+                return
         headers["Accept-Encoding"] = "identity"
         try:
             conn = http.client.HTTPConnection(self.origin_host,
