@@ -238,5 +238,60 @@ class Qsa1WarpQ8Test(unittest.TestCase):
         np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
 
 
+class QsaGqa8Q8Test(unittest.TestCase):
+    """k_flash256_qsa_gqa8_q8 (multi-warp GQA-8 prefill) against the fp16 kernel."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not OBJ.exists():
+            raise unittest.SkipTest(f"build {OBJ} first")
+        cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
+
+    def _run(self, name, kb, vb, regs, B=8, pos0=0, rows=32, seed=41):
+        rng = np.random.default_rng(seed)
+        hdim, nhead, nkv, gqa_shift = 256, 8, 1, 3
+        kvwidth, qwidth = nkv * hdim, nhead * hdim
+        q = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        gate = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        krows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        vrows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        kc, ks = q8_encode(krows)
+        vc, vs = q8_encode(vrows)
+        kbuf, vbuf = q8_pack(kc, ks), q8_pack(vc, vs)
+        kdeq, vdeq = q8_dequant(kc, ks), q8_dequant(vc, vs)
+        mem = sass_emu.Memory()
+        sq_va = mem.alloc(q.size * 4)
+        mem.put(sq_va, q)
+        k_d = kbuf if name.endswith("_q8") else kdeq.astype(np.float16).tobytes()
+        v_d = vbuf if name.endswith("_q8") else vdeq.astype(np.float16).tobytes()
+        kv_va = mem.alloc(len(k_d))
+        mem.write(kv_va, k_d)
+        vv_va = mem.alloc(len(v_d))
+        mem.write(vv_va, v_d)
+        sqkv_va = mem.alloc(2 * q.size * 4)
+        mem.put(sqkv_va, np.concatenate([q, gate], axis=1))
+        out_va = mem.alloc(q.size * 4)
+        mem.put(out_va, np.zeros(q.size, dtype=np.float32))
+        cbuf = bytearray(0x1000)
+        struct.pack_into("<QQQQQ", cbuf, 0x160, sq_va, kv_va, vv_va, sqkv_va, out_va)
+        struct.pack_into("<I", cbuf, 0x198, gqa_shift)
+        struct.pack_into("<IIII", cbuf, 0x1a0, B, qwidth, kvwidth, pos0)
+        struct.pack_into("<Q", cbuf, 0x1b0, 0)
+        self.kernels.launch(name, (nkv, (B + 7) // 8, 1), 128,
+                            bytes(cbuf[0x160:0x1c0]), mem, shmem=8704, regs=regs)
+        return mem.get(out_va, np.float32, q.size).reshape(B, qwidth)
+
+    def test_qsa_gqa8_q8_matches_fp16(self):
+        a = self._run("k_flash256_qsa_gqa8", None, None, 232)
+        b = self._run("k_flash256_qsa_gqa8_q8", None, None, 248)
+        self.assertGreater(float(np.max(np.abs(a))), 0.5)
+        np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
+
+    def test_qsa_gqa8_q8_batch16(self):
+        a = self._run("k_flash256_qsa_gqa8", None, None, 232, B=16, rows=32, seed=43)
+        b = self._run("k_flash256_qsa_gqa8_q8", None, None, 248, B=16, rows=32, seed=43)
+        np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
+
+
 if __name__ == "__main__":
     unittest.main()

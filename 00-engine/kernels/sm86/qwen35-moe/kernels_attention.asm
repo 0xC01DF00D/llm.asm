@@ -1516,10 +1516,52 @@ FLASH256_QSA_KERNEL k_flash256_qsa_sparse_q8, 1
     S_ISETP_U32_I CMP_NE, P4, R31, 0, CTRL_WAIT_YLD(3, 13)
     QSA_BLOCK_ADDR R32, R30, %1, 226, 224, PRED_NP4
 %else
+ %ifdef KV_Q8_KERNEL
+    S_IMAD_R R30, R30, 224, RZ, CTRL_WAIT(1, 6)         ; kv_row * stride
+    S_IMAD_WIDE_U32_I R32, R30, 1, %1, CTRL_ALU(1)      ; base + kv_row*stride
+ %else
     S_IMAD_R R30, R30, R7, RZ, CTRL_WAIT(1, 6)          ; kv_row * kvwidth
     S_IMAD_WIDE_U32_I R32, R30, 2, %1, CTRL_ALU(1)      ; base + kv_row*kvwidth*2
+ %endif
     S_ISETP_U32_I CMP_NE, P4, R31, 0, CTRL_WAIT_YLD(2, 13)
 %endif
+%ifdef KV_Q8_KERNEL
+    %assign _z 228
+    %rep 12
+        S_MOV_I _z, 0, CTRL_ALU(1)
+        %assign _z _z + 1
+    %endrep
+    S_IMAD_WIDE_U32_I 226, 225, 1, R32, CTRL_ALU(1)   ; scale ptr (226:227)
+    S_NOP CTRL_ALU(5)
+    S_LDG_E_64 228, R32, 0,   CTRL_WR(0, 1), PRED_P4
+    S_LDG_E_64 230, R32, 64,  CTRL_WR(1, 1), PRED_P4
+    S_LDG_E_64 232, R32, 128, CTRL_WR(2, 1), PRED_P4
+    S_LDG_E_64 234, R32, 192, CTRL_WR(3, 2), PRED_P4
+    S_LDG_E_U16 236, 226, 0,  CTRL_WR(0, 1), PRED_P4
+    S_LDG_E_U16 237, 226, 4,  CTRL_WR(1, 1), PRED_P4
+    S_LDG_E_U16 238, 226, 8,  CTRL_WR(2, 1), PRED_P4
+    S_LDG_E_U16 239, 226, 12, CTRL_WR(3, 2), PRED_P4
+    ; convert chunk j: 8 int8 codes + scale -> 8 fp16 into R(64+4j)..R(67+4j)
+    %assign _j 0
+    %rep 4
+        S_F16_TO_F32_H0 240, (236+_j), CTRL_WAIT((1 << _j), 1)
+        %assign _t 0
+        %rep 4
+            %assign _c (228 + 2*_j + (_t >> 1))
+            %assign _m0 ((_t & 1) ? 0xaaa2 : 0x8880)
+            %assign _m1 ((_t & 1) ? 0xbbb3 : 0x9991)
+            S_PRMT_I 241, _c, _m0, RZ, CTRL_ALU(1)
+            S_PRMT_I 242, _c, _m1, RZ, CTRL_ALU(1)
+            S_I2F_S32 241, 241, CTRL_ALU(1)
+            S_I2F_S32 242, 242, CTRL_ALU(1)
+            S_FMUL_R 241, 241, 240, CTRL_ALU(1)
+            S_FMUL_R 242, 242, 240, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (64+4*_j+_t), 242, 241, CTRL_ALU(1)
+            %assign _t _t+1
+        %endrep
+        %assign _j _j+1
+    %endrep
+%else
     %assign _z 64
     %rep 16
         S_MOV_I _z, 0, CTRL_ALU(1)
@@ -1530,6 +1572,7 @@ FLASH256_QSA_KERNEL k_flash256_qsa_sparse_q8, 1
     S_LDG_E_128 R68, R32, 128, CTRL_WR(1, 1), PRED_P4
     S_LDG_E_128 R72, R32, 256, CTRL_WR(2, 1), PRED_P4
     S_LDG_E_128 R76, R32, 384, CTRL_WR(3, 2), PRED_P4
+%endif
     S_STS_128 R25, 0,    R64, CTRL_RD_WAIT(4, 1, 2)
     S_STS_128 R25, 2048, R68, CTRL_RD_WAIT(4, 2, 2)
     S_STS_128 R25, 4096, R72, CTRL_RD_WAIT(4, 4, 2)
@@ -1808,8 +1851,22 @@ KERNEL %1
 %ifdef Q4_BLOCKS
     S_MOV_R 226, R34, CTRL_ALU(1)
 %else
+ %ifdef KV_Q8_KERNEL
+    %ifdef Q4_BLOCKS
+        %error "KV_Q8_KERNEL: QSA GQA8 does not support Q4_BLOCKS"
+    %endif
+    S_SHF_R_U32_I 224, R7, 4, CTRL_ALU(1)
+    S_IADD3_R 224, R7, 224, RZ, CTRL_ALU(6)             ; stride = kvwidth + kvwidth>>4
+    S_SHF_R_U32_I 225, R34, 5, CTRL_ALU(1)
+    S_SHL_I 225, 225, 1, CTRL_ALU(6)
+    S_IADD3_R 225, R7, 225, RZ, CTRL_ALU(6)
+    S_ISUB_R 225, 225, R34, CTRL_ALU(6)                 ; scale delta
+    S_IMAD_WIDE_U32_I R8,  R34, 1, R8,  CTRL_ALU(1)
+    S_IMAD_WIDE_U32_I R10, R34, 1, R10, CTRL_ALU(1)
+ %else
     S_IMAD_WIDE_U32_I R8,  R34, 2, R8,  CTRL_ALU(1)
     S_IMAD_WIDE_U32_I R10, R34, 2, R10, CTRL_ALU(1)
+ %endif
 %endif
 
     ; XOR-swizzled SMEM store offset R25 = row_ld*128 + (chunk ^ (row_ld & 7))*16
@@ -2082,6 +2139,10 @@ KERNEL %1
 
 FLASH256_QSA_GQA8_KERNEL k_flash256_qsa_gqa8, 0
 FLASH256_QSA_GQA8_KERNEL k_flash256_qsa_sparse_gqa8, 1
+%define KV_Q8_KERNEL
+FLASH256_QSA_GQA8_KERNEL k_flash256_qsa_gqa8_q8, 0
+FLASH256_QSA_GQA8_KERNEL k_flash256_qsa_sparse_gqa8_q8, 1
+%undef KV_Q8_KERNEL
 %endif
 
 %ifndef SASS_SM120
