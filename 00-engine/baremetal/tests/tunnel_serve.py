@@ -27,9 +27,10 @@ SYM_NAMES = T.SYM_NAMES
 
 
 class Conn:
-    def __init__(self, token):
+    def __init__(self, token, vm=None, conn_index=0):
         T.SYM_NAMES = SYM_NAMES
-        self.vm = T.Vm()
+        self.vm = vm or T.Vm()
+        self.idx = conn_index
         vm = self.vm
         uc = vm.uc
         self.quic_off = T.table(vm, "quic_off", 22)
@@ -169,61 +170,83 @@ class Conn:
                                    vm.rd(self.quic_ctx + self.O_SRX_LEN, 8))[0])
         return resp
 
-    def serve_loop(self, seconds=60):
+    def drain(self):
+        """Read every datagram currently queued on this connection."""
         vm = self.vm
-        self.sock.settimeout(0.2)
-        t0 = time.time()
-        last_ping = 0.0
-        while time.time() - t0 < seconds:
-            # drain incoming datagrams
+        while True:
             try:
                 d, _ = self.sock.recvfrom(4096)
+            except (BlockingIOError, InterruptedError, OSError):
+                break
+            vm.uc.mem_write(self.rxbuf, d)
+            vm.call("quic_process_packet", self.quic_ctx, self.rxbuf, len(d))
+
+    def service(self):
+        """Answer an edge data-stream request, edge RPC calls, and ACK."""
+        vm = self.vm
+        dl = self.data_len()
+        if dl > 0:
+            replied = struct.unpack(
+                "<I", vm.rd(self.quic_ctx + self.O_DATA_REPLIED, 4))[0]
+            if not replied:
+                sid = struct.unpack(
+                    "<Q", vm.rd(self.quic_ctx + self.O_DATA_STREAM_ID, 8))[0]
+                raw = vm.rd(self.quic_ctx + self.O_DATA_RX, dl)
+                print(f"  [conn {self.idx} stream {sid}] request {dl}B")
+                try:
+                    dec = raw[8:]
+                    nseg = struct.unpack_from("<I", dec, 0)[0] + 1
+                    sizes = [struct.unpack_from("<I", dec, 4 + 4*i)[0]
+                             for i in range(nseg)]
+                    print(f"    capnp {nseg} segs, sizes={sizes}")
+                    import re
+                    m = re.findall(rb'[ -~]{4,}', dec)
+                    for s in m[:8]:
+                        print(f"    text: {s.decode('utf-8','replace')}")
+                except Exception as e:
+                    print("    (parse:", e, ")")
+                n = vm.call("quic_service_data_stream", self.quic_ctx,
+                            self.out, 2048)
+                if n > 0:
+                    self.send(vm.rd(self.out, n))
+                    print(f"    -> replied ({n}B packet)")
+        # answer capnp RPC calls on the edge-opened RPC stream
+        en = vm.call("quic_service_edge_rpc", self.quic_ctx, self.out, 2048)
+        if en > 0:
+            self.send(vm.rd(self.out, en))
+            print(f"    [conn {self.idx}] -> edge RPC reply ({en}B packet)")
+        # ACK pending packets
+        ack = struct.unpack("<I", vm.rd(self.quic_ctx + self.O_ACK_PENDING, 4))[0]
+        if ack:
+            n = vm.call("quic_build_1rtt", self.quic_ctx, self.out, 2048,
+                        0, 0, 0)
+            if n > 0:
+                self.send(vm.rd(self.out, n))
+
+    def ping(self):
+        """Keepalive PING (also flushes nothing else when idle)."""
+        vm = self.vm
+        n = vm.call("quic_build_1rtt", self.quic_ctx, self.out, 2048, 0, 0, 0)
+        if n > 0:
+            self.send(vm.rd(self.out, n))
+
+    def serve_loop(self, seconds=60):
+        t0 = time.time()
+        last_ping = 0.0
+        self.sock.settimeout(0.2)
+        while time.time() - t0 < seconds:
+            try:
+                d, _ = self.sock.recvfrom(4096)
+                vm = self.vm
                 vm.uc.mem_write(self.rxbuf, d)
                 vm.call("quic_process_packet", self.quic_ctx, self.rxbuf, len(d))
             except socket.timeout:
-                d = None
-            # handle data stream request
-            dl = self.data_len()
-            if dl > 0:
-                replied = struct.unpack(
-                    "<I", vm.rd(self.quic_ctx + self.O_DATA_REPLIED, 4))[0]
-                if not replied:
-                    sid = struct.unpack(
-                        "<Q", vm.rd(self.quic_ctx + self.O_DATA_STREAM_ID, 8))[0]
-                    raw = vm.rd(self.quic_ctx + self.O_DATA_RX, dl)
-                    print(f"  [stream {sid}] request {dl}B")
-                    try:
-                        dec = raw[8:]
-                        nseg = struct.unpack_from("<I", dec, 0)[0] + 1
-                        sizes = [struct.unpack_from("<I", dec, 4 + 4*i)[0]
-                                 for i in range(nseg)]
-                        print(f"    capnp {nseg} segs, sizes={sizes}")
-                        import re
-                        m = re.findall(rb'[ -~]{4,}', dec)
-                        for s in m[:8]:
-                            print(f"    text: {s.decode('utf-8','replace')}")
-                    except Exception as e:
-                        print("    (parse:", e, ")")
-                    n = vm.call("quic_service_data_stream", self.quic_ctx,
-                                self.out, 2048)
-                    if n > 0:
-                        self.send(vm.rd(self.out, n))
-                        print(f"    -> replied ({n}B packet)")
-            # answer capnp RPC calls on the edge-opened RPC stream
-            en = vm.call("quic_service_edge_rpc", self.quic_ctx,
-                         self.out, 2048)
-            if en > 0:
-                self.send(vm.rd(self.out, en))
-                print(f"    -> edge RPC reply ({en}B packet)")
-            # ACK pending packets / keepalive
+                pass
+            self.service()
             now = time.time()
-            ack = struct.unpack("<I", vm.rd(self.quic_ctx + self.O_ACK_PENDING, 4))[0]
-            if ack or now - last_ping > 1.0:
-                n = vm.call("quic_build_1rtt", self.quic_ctx, self.out, 2048,
-                            0, 0, 0)
-                if n > 0:
-                    self.send(vm.rd(self.out, n))
-                    last_ping = now
+            if now - last_ping > 1.0:
+                self.ping()
+                last_ping = now
         self.unregister()
 
     def unregister(self):
@@ -247,22 +270,66 @@ class Conn:
                 print("  unregistered (no reply)")
 
 
+def serve_multi(conns, seconds=60):
+    """Serve N QUIC connections concurrently (cloudflared default: 4)."""
+    import select
+    for c in conns:
+        c.sock.setblocking(False)
+    t0 = time.time()
+    last_ping = 0.0
+    while time.time() - t0 < seconds:
+        try:
+            r, _, _ = select.select([c.sock for c in conns], [], [], 0.05)
+        except OSError:
+            r = []
+        rs = set(r)
+        for c in conns:
+            if c.sock in rs:
+                c.drain()
+        for c in conns:
+            c.service()
+        now = time.time()
+        if now - last_ping > 1.0:
+            for c in conns:
+                c.ping()
+            last_ping = now
+    for c in conns:
+        c.unregister()
+
+
 def main():
     tok = os.environ.get("TUNNEL_TOKEN")
     if not tok:
         print("set TUNNEL_TOKEN", file=sys.stderr)
         sys.exit(1)
-    secs = int(sys.argv[1]) if len(sys.argv) > 1 else 60
-    c = Conn(tok)
-    print("handshaking...")
-    c.handshake()
-    print("registering...")
-    resp = c.register()
-    print(f"register response {len(resp)}B")
-    if b"Failed" in resp or b"error" in resp.lower():
-        print("registration error:", resp[-120:])
-    print("registered; serving for", secs, "s ...")
-    c.serve_loop(secs)
+    secs = 60
+    nconn = 4
+    args = sys.argv[1:]
+    i = 0
+    while i < len(args):
+        if args[i] == "--conns":
+            nconn = int(args[i + 1])
+            i += 2
+        else:
+            secs = int(args[i])
+            i += 1
+    vm = T.Vm()
+    conns = []
+    for i in range(nconn):
+        c = Conn(tok, vm=vm, conn_index=i)
+        print(f"[conn {i}] handshaking...")
+        c.handshake()
+        print(f"[conn {i}] registering...")
+        resp = c.register(conn_index=i)
+        print(f"[conn {i}] register response {len(resp)}B")
+        if b"Failed" in resp or b"error" in resp.lower():
+            print(f"[conn {i}] registration error:", resp[-120:])
+        conns.append(c)
+    print(f"registered {len(conns)} connections; serving for {secs} s ...")
+    if len(conns) == 1:
+        conns[0].serve_loop(secs)
+    else:
+        serve_multi(conns, secs)
     print("done")
 
 
