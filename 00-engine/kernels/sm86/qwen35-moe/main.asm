@@ -235,6 +235,7 @@ half_opt: db '--kv-fp16',0
 single_opt: db '--kv-fp32',0
 int8_opt: db '--kv-int8',0
 err_kv_int8: db 'error: --kv-int8: int8 KV kernels are not wired yet (STRATA_OPTIMIZATIONS.md item 1)',10,0
+err_kv_int8_q4b: db 'error: --kv-int8 is not supported with Q4_BLOCKS (paged KV) builds',10,0
 m_opt: db '-m',0
 model_opt: db '--model',0
 ple_gguf_opt: db '--ple-gguf',0
@@ -500,6 +501,13 @@ _start:
     mov byte [inspect],2
     jmp .options
 .run:
+%ifdef Q4_BLOCKS
+    cmp byte [kv_q8],0
+    je .run_no_q8_q4b
+    lea rdi,[err_kv_int8_q4b]
+    jmp fatal
+.run_no_q8_q4b:
+%endif
 %ifdef Q4_MIXED
     call slot_check_options
 %endif

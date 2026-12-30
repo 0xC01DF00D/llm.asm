@@ -225,9 +225,6 @@ KERNEL %1
     S_BRA .kh, PRED_PT, CTRL_ALU(5)
 .kh_done:
 %ifdef KV_Q8_KERNEL
- %ifdef Q4_BLOCKS
-    %error "KV_Q8_KERNEL: FLASH256 does not support Q4_BLOCKS"
- %endif
     ; q8: row stride = kvwidth + kvwidth>>4
     S_SHF_R_U32_I 192, R7, 4, CTRL_ALU(1)
     S_IADD3_R 192, R7, 192, RZ, CTRL_ALU(6)
@@ -1852,9 +1849,6 @@ KERNEL %1
     S_MOV_R 226, R34, CTRL_ALU(1)
 %else
  %ifdef KV_Q8_KERNEL
-    %ifdef Q4_BLOCKS
-        %error "KV_Q8_KERNEL: QSA GQA8 does not support Q4_BLOCKS"
-    %endif
     S_SHF_R_U32_I 224, R7, 4, CTRL_ALU(1)
     S_IADD3_R 224, R7, 224, RZ, CTRL_ALU(6)             ; stride = kvwidth + kvwidth>>4
     S_SHF_R_U32_I 225, R34, 5, CTRL_ALU(1)

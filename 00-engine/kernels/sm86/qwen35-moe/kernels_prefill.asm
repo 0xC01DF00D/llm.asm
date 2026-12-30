@@ -2558,11 +2558,6 @@ KERNEL k_moe_bucket_p3_scatter
 %endmacro
 
 %macro ATTN_GATE_PREFILL 2
-%ifdef KV_Q8_KERNEL
- %ifdef Q4_BLOCKS
-  %error "KV_Q8_KERNEL: ATTN_GATE_PREFILL does not support Q4_BLOCKS"
- %endif
-%endif
 KERNEL %1
     S_S2R               R0, SR_TID_X,   CTRL_WR(0, 1)
     S_S2R               R2, SR_CTAID_X, CTRL_WR(1, 1)         ; q_h

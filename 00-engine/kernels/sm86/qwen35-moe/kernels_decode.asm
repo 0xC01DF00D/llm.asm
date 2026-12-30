@@ -3291,14 +3291,6 @@ QK_NORM_ROPE_KV k_qk_rope_wide, 2
 %endmacro
 
 %macro ATTN_GATE_DECODE 3-4 0
-%ifdef KV_Q8_KERNEL
- %ifdef Q4_BLOCKS
-  %error "KV_Q8_KERNEL: ATTN_GATE_DECODE does not support Q4_BLOCKS"
- %endif
- %ifdef WIDE_ATTN_ROW
-  %error "KV_Q8_KERNEL: ATTN_GATE_DECODE does not support WIDE_ATTN_ROW"
- %endif
-%endif
 KERNEL %1
     S_S2R               R0, SR_TID_X, CTRL_WR(0, 1)
     S_S2R               R2, SR_CTAID_X, CTRL_WR(1, 1)   ; q_h
