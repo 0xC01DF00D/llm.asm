@@ -2858,15 +2858,19 @@ KERNEL k_rmsnorm_swiglu_heads
     S_MOV_I             R32, 0x4b400000, CTRL_ALU(6)
     S_FFMA_R            R33, %2, R28, R32, CTRL_ALU(4)
     S_FFMA_R            R34, %3, R29, R32, CTRL_ALU(6)
-    S_IADD3_R           R35, %1, R0, RZ, CTRL_ALU(1)   ; lo address = base + tid
-    S_STG_E_U8          R35, 0, R33, CTRL_ALU(1)
-    S_STG_E_U8          R35, 128, R34, CTRL_ALU(6)     ; element tid+128
+    S_IMAD_WIDE_U32_I   R38, R0, 1, %1, CTRL_ALU(1)     ; code address = base + tid (38:39)
+    S_STG_E_U8          R38, 0, R33, CTRL_ALU(1)
+    S_STG_E_U8          R38, 128, R34, CTRL_ALU(6), PRED_P4 ; element tid+128 (hdim 256)
     S_LOP3_I            R36, R0, 31, LOP3_AND, CTRL_ALU(1)
     S_ISETP_U32_I       CMP_EQ, P1, R36, 0, CTRL_YLD(13) ; lane 0 of each warp
-    S_SHF_R_U32_I       R37, R0, 5, CTRL_ALU(6)         ; warp 0..3 = group (lo)
-    S_IMAD_WIDE_U32_I   R36, R37, 2, %4, CTRL_ALU(1)
+    S_MOV_I             R35, 0, CTRL_ALU(1)
+    S_MOV_I             R35, 1, CTRL_ALU(1), PRED_P1
+    S_MOV_I             R35, 0, CTRL_ALU(6), PRED_NP4    ; hdim == 128: no hi group
+    S_ISETP_U32_I       CMP_NE, P5, R35, 0, CTRL_YLD(13)
+    S_SHF_R_U32_I       R32, R0, 5, CTRL_ALU(6)         ; warp 0..3 = group (lo)
+    S_IMAD_WIDE_U32_I   R36, R32, 2, %4, CTRL_ALU(1)    ; scale address (36:37)
     S_STG_E_U16         R36, 0, R30, CTRL_ALU(1), PRED_P1
-    S_STG_E_U16         R36, 8, R31, CTRL_ALU(6), PRED_P1
+    S_STG_E_U16         R36, 8, R31, CTRL_ALU(6), PRED_P5
 %endmacro
 
 %macro QK_NORM_ROPE_KV 2
@@ -3087,22 +3091,47 @@ KERNEL %1
 
 %if %2 == 2
 %ifdef KV_Q8_KERNEL
-    ; q8 KV store: elements beyond rope_dim keep the original (unrotated) value
-    S_ISETP_U32_R       CMP_GE, P0, R0, R13, CTRL_ALU(1)
+    ; q8 K store: RoPE scatters pairs (tid, tid+half) across threads, so gather the
+    ; final head into smem first, then quantize from the canonical (tid, tid+128)
+    ; layout (one 32-value warp group per warp for the low half, +4 for the high).
+    S_BRA               .qkr_q_store, PRED_P3, CTRL_ALU(5)  ; Q head: fp32 store below
+    S_SHL_I             R20, R0, 2, CTRL_ALU(6)             ; tid*4
+    S_BRA               .qkr_q8_bar, PRED_PT, CTRL_ALU(5)
+.qkr_q8_tail_entry:
+    S_SHL_I             R20, R0, 2, CTRL_ALU(6)
+.qkr_q8_bar:
+    S_BAR_SYNC          CTRL_ALU(6)                          ; partner reads done
+    S_BRA               .qkr_q8_tail, PRED_NP0, CTRL_ALU(5)  ; P0 = (tid < half)
+    ; rotated threads: rot0 -> element tid, rot1 -> element tid+half
+    S_SHL_I             R23, R22, 2, CTRL_ALU(1)
+    S_STS               R20, 0, R35, CTRL_ALU(1)
+    S_STS               R23, 0, R31, CTRL_ALU(4)
+    S_BRA               .qkr_q8_sync, PRED_PT, CTRL_ALU(5)
+.qkr_q8_tail:
+    ; unrotated tail: element tid (if tid >= rope_dim), tid+128 (if hdim == 256)
+    S_ISETP_U32_R       CMP_GE, P0, R0, R13, CTRL_YLD(13)
     S_IADD3_I           R22, R0, 128, RZ, CTRL_ALU(6)
-    S_ISETP_U32_R       CMP_GE, P1, R22, R13, CTRL_ALU(1)
-    S_SEL_R             R26, R26, R35, P0, CTRL_ALU(6)  ; lo = P0 ? orig : rot
-    S_SEL_R             R27, R27, R31, P1, CTRL_ALU(6)  ; hi = P1 ? orig : rot
-    ; scale base = R6 + kvwidth + (kh*hdim >> 4)
-    S_IMAD_R            R37, R18, R12, RZ, CTRL_ALU(1)
+    S_ISETP_U32_R       CMP_GE, P1, R22, R13, CTRL_YLD(13)
+    S_SHL_I             R23, R22, 2, CTRL_ALU(6)
+    S_STS               R20, 0, R26, CTRL_ALU(1), PRED_P0
+    S_STS               R23, 0, R27, CTRL_ALU(1), PRED_P1
+.qkr_q8_sync:
+    S_BAR_SYNC          CTRL_ALU(6)
+    S_IADD3_I           R22, R0, 128, RZ, CTRL_ALU(6)
+    S_SHL_I             R23, R22, 2, CTRL_ALU(1)
+    S_LDS               R26, R20, 0, CTRL_WR(0, 1)
+    S_LDS               R27, R23, 0, CTRL_WR(1, 4), PRED_P4
+    ; scale base = R6 + kvwidth + (kh*hdim >> 4)  (64-bit pointer in R40:41)
+    S_IMAD_R            R37, R18, R12, RZ, CTRL_ALU(6)
     S_SHF_R_U32_I       R37, R37, 4, CTRL_ALU(6)
     S_IADD3_R           R37, R37, R17, RZ, CTRL_ALU(6)
-    S_IADD3_R           R37, R6, R37, RZ, CTRL_ALU(6)
-    KV_Q8_STORE         R6, R26, R27, R37
+    S_IMAD_WIDE_U32_I   R40, R37, 1, R6, CTRL_ALU(6)
+    KV_Q8_STORE         R6, R26, R27, R40
     FINISH
 %else
     S_BRA               .qkr_half_rot, PRED_NP3, CTRL_ALU(5)
 %endif
+.qkr_q_store:
 %endif
     S_IMAD_WIDE_U32_I   R24, R0,  4, R6, CTRL_ALU(1)
     S_IMAD_WIDE_U32_I   R32, R22, 4, R6, CTRL_ALU(6)
@@ -3111,7 +3140,11 @@ KERNEL %1
 
 .qkr_tail:
 %if %2 == 2
+%ifdef KV_Q8_KERNEL
+    S_BRA               .qkr_q8_tail_entry, PRED_NP3, CTRL_ALU(5)
+%else
     S_BRA               .qkr_half_tail, PRED_NP3, CTRL_WAIT(WB120(32), 5) ; SM120: STG read R24/R32 (3.7)
+%endif
 %endif
     ; Store unrotated tail elements: tid >= rope_dim, and (if hdim==256) tid+128 >= rope_dim!
     S_ISETP_U32_R       CMP_GE, P0, R0, R13, CTRL_WAIT(WB120(32), 1)
@@ -3188,11 +3221,11 @@ KERNEL %1
     S_IADD3_R           R6, R6, R20, RZ, CTRL_ALU(6)
     S_LDG_E             R26, R4, 0,   CTRL_WR(0, 1)
     S_LDG_E             R27, R4, 512, CTRL_WR(1, 4), PRED_P4
-    ; scale base = code base + kvwidth + (vh*hdim >> 4)
+    ; scale base = code base + kvwidth + (vh*hdim >> 4)  (64-bit pointer)
     S_SHF_R_U32_I       R37, R20, 4, CTRL_WAIT(2, 6)
     S_IADD3_R           R37, R37, R17, RZ, CTRL_ALU(6)
-    S_IADD3_R           R37, R6, R37, RZ, CTRL_ALU(6)
-    KV_Q8_STORE         R6, R26, R27, R37
+    S_IMAD_WIDE_U32_I   R40, R37, 1, R6, CTRL_ALU(6)
+    KV_Q8_STORE         R6, R26, R27, R40
     FINISH
 %else
     S_IMAD_R            R20, R20, R17, RZ, CTRL_ALU(6)

@@ -401,5 +401,84 @@ class AttnGatePrefillQ8Test(unittest.TestCase):
         np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
 
 
+class KvWriteQ8Test(unittest.TestCase):
+    """k_qk_norm_rope_kv_q8 write path against the fp16 kernel and numpy dequant."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not OBJ.exists():
+            raise unittest.SkipTest(f"build {OBJ} first")
+        cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
+
+    def _run(self, name, rope_dim, seed=71):
+        rng = np.random.default_rng(seed)
+        hdim, nhead, nkv, B = 256, 1, 1, 1
+        qwidth, kvwidth = nhead * hdim, nkv * hdim
+        sqkv = rng.normal(0, 1, (B, 2 * qwidth)).astype(np.float32)
+        sk = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        sv = rng.normal(0, 1, (B, kvwidth)).astype(np.float32)
+        qn = rng.normal(0, 1, hdim).astype(np.float32)
+        kn = rng.normal(0, 1, hdim).astype(np.float32)
+        stride = q8_stride(kvwidth)
+        q8 = name.endswith("_q8")
+        mem = sass_emu.Memory()
+        sqkv_va = mem.alloc(sqkv.size * 4)
+        mem.put(sqkv_va, sqkv)
+        sk_va = mem.alloc(sk.size * 4)
+        mem.put(sk_va, sk)
+        sv_va = mem.alloc(sv.size * 4)
+        mem.put(sv_va, sv)
+        sqout_va = mem.alloc(qwidth * 4)
+        mem.put(sqout_va, np.zeros(qwidth, dtype=np.float32))
+        k_len = stride if q8 else kvwidth * 2
+        k_va = mem.alloc(k_len)
+        mem.write(k_va, bytes(k_len))
+        v_va = mem.alloc(k_len)
+        mem.write(v_va, bytes(k_len))
+        qn_va = mem.alloc(hdim * 4)
+        mem.put(qn_va, qn)
+        kn_va = mem.alloc(hdim * 4)
+        mem.put(kn_va, kn)
+        state_va = mem.alloc(16)
+        mem.put(state_va, np.zeros(4, dtype=np.uint32))
+        cbuf = bytearray(0x1000)
+        struct.pack_into("<QQQQQ", cbuf, 0x160, sqkv_va, sk_va, sv_va, sqout_va, k_va)
+        struct.pack_into("<QQQ", cbuf, 0x188, v_va, qn_va, kn_va)
+        struct.pack_into("<Q", cbuf, 0x1a8, state_va)
+        struct.pack_into("<I", cbuf, 0x1b0, nhead)
+        struct.pack_into("<I", cbuf, 0x1b4, nkv)
+        struct.pack_into("<I", cbuf, 0x1b8, hdim)
+        struct.pack_into("<I", cbuf, 0x1bc, rope_dim)
+        struct.pack_into("<f", cbuf, 0x1c0, 1e-6)
+        struct.pack_into("<f", cbuf, 0x1c4, 1.0 / hdim)
+        struct.pack_into("<f", cbuf, 0x1c8, float(1e6 ** (-2.0 / rope_dim)))
+        struct.pack_into("<I", cbuf, 0x1cc, B)
+        self.kernels.launch(name, (nhead + 2 * nkv, B, 1), 128,
+                            bytes(cbuf[0x160:0x1d0]), mem, shmem=1024, regs=48)
+        return (mem.read(k_va, k_len), mem.read(v_va, k_len),
+                mem.get(sqout_va, np.float32, qwidth))
+
+    def _deq(self, buf, kvwidth):
+        stride = q8_stride(kvwidth)
+        c = np.frombuffer(buf[:kvwidth], np.int8).astype(np.float32)
+        s = np.frombuffer(buf[kvwidth:stride], np.float16).astype(np.float32)
+        return (c.reshape(kvwidth // 32, 32) * s[:, None]).reshape(-1)
+
+    def _check(self, rope_dim):
+        kf, vf, qf = self._run("k_qk_norm_rope_kv_half", rope_dim)
+        kq, vq, qq = self._run("k_qk_norm_rope_kv_q8", rope_dim)
+        Kf = np.frombuffer(kf[:512], np.float16).astype(np.float32)
+        Vf = np.frombuffer(vf[:512], np.float16).astype(np.float32)
+        np.testing.assert_array_equal(qq, qf)
+        np.testing.assert_allclose(self._deq(kq, 256), Kf, rtol=2e-2, atol=2e-2)
+        np.testing.assert_allclose(self._deq(vq, 256), Vf, rtol=2e-2, atol=2e-2)
+
+    def test_write_q8_rope64(self):
+        self._check(64)
+
+    def test_write_q8_rope256(self):
+        self._check(256)
+
+
 if __name__ == "__main__":
     unittest.main()
