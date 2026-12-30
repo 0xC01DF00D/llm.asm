@@ -39,7 +39,7 @@ USB_OUT ?= build/llm-asm-$(TARGET)-usb.img
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 NVPROBE := build/nvprobe
 
-.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit test-unlock test-crypto test-p384 test-tls13 test-tunnel test-token test-serve
+.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit test-unlock test-crypto test-p384 test-tls13 test-tunnel test-token test-serve test-tunnel-bm
 
 NET_DEPS := $(wildcard hal/*.inc drivers/net_*/*.inc drivers/usb_xhci/*.inc net/*.inc)
 
@@ -171,6 +171,11 @@ test-tunnel: tests/test_tunnel.py tests/tunnel_probe.asm
 # Cloudflare tunnel token parsing (base64 JSON {a,s,t,e}) tests.
 test-token: tests/test_token.py tests/token_probe.asm
 	python3 tests/test_token.py
+
+# Phase-4 bare-metal tunnel glue (net/tunnel_bm.inc) under Unicorn: 4
+# connections reach serving; TUNNEL_TEST_HTTP=1 proxies a public request.
+test-tunnel-bm: tests/test_tunnel_bm.py tests/tunnel_bm_probe.asm
+	python3 tests/test_tunnel_bm.py
 
 # Phase-4 Cloudflare tunnel connector (live): register with the edge through a
 # real tunnel token and serve incoming HTTP requests (ConnectRequest ->

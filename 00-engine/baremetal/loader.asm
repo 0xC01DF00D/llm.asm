@@ -606,8 +606,10 @@ check_model:
 %endif
 %include "drivers/net_e1000/e1000.inc"
 %include "drivers/net_rtl8168h/rtl8168h.inc"
+%define TUNNEL_BM 1
 %include "net/eth_arp.inc"
 %include "net/ipv4_icmp.inc"
+%include "net/tunnel_defs.inc"
 %include "net/udp_dhcp.inc"
 %include "net/tcp.inc"
 %define HTTP_HAS_FB 1
@@ -662,6 +664,8 @@ manifest:
 %include "net/crypto_p384_data.inc"
 %include "net/crypto_p384.inc"
 %include "net/crypto_x25519_data.inc"
+%include "net/quic.inc"
+%include "net/tunnel_bm.inc"
 %ifdef GPU_TENSOR_UNLOCK
 %include "drivers/nvidia_ga10x/ga10x_unlock_payload.inc"
 %endif

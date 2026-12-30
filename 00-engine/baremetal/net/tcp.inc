@@ -720,6 +720,10 @@ net_tcp_rx:
 ; Does NOT stall on peer Delayed-ACK; automatically retransmits on loss!
 ; ----------------------------------------------------------------------------
 tcp_send:
+%ifdef TUNNEL_BM
+    cmp byte [tbm_cap_on],0
+    jne tbm_capture_send
+%endif
     test edx,edx
     jz .ret_ok
     push rbx
@@ -848,6 +852,10 @@ tcp_send:
 ; Waits until all in-flight bytes are ACKed (with retransmit), then sends FIN!
 ; ----------------------------------------------------------------------------
 tcp_flush_and_close:
+%ifdef TUNNEL_BM
+    cmp byte [tbm_cap_on],0
+    jne .cap_ret
+%endif
     push rbx
     push r12
     mov rbx,rdi
@@ -918,6 +926,10 @@ tcp_flush_and_close:
     pop r12
     pop rbx
     ret
+%ifdef TUNNEL_BM
+.cap_ret:
+    ret
+%endif
 
 ; ----------------------------------------------------------------------------
 ; net_tcp_tick() - Periodic retransmit & stale connection eviction (30s idle)

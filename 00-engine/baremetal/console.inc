@@ -876,6 +876,7 @@ read_key_dual:
     mov r12,rax
 .idle_net:
     call net_poll
+    call tunnel_bm_poll
     mov ecx,500
 .idle_p:
     pause
@@ -1249,6 +1250,7 @@ shell:
     mov r12,rax
 .sh_net:
     call net_poll
+    call tunnel_bm_poll
     mov ecx,500
 .sh_p:
     pause

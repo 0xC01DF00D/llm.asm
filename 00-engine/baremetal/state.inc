@@ -352,6 +352,9 @@ q35_menu_key:   resq 1
 reserve_align 4096
 q35_sb_buf:     resb 4096
 %include "net/net_state.inc"
+%ifdef TUNNEL_BM
+%include "net/tunnel_state.inc"
+%endif
 ; --- Real-Hardware Boot & USB xHCI Keyboard State ---
 serial_present:     resb 1
 efi_conout_en:      resb 1

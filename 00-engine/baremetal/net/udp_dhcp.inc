@@ -96,6 +96,15 @@ net_udp_rx:
     rol r8w,8                           ; src_port
     movzx r9d,word [rdx+2]
     rol r9w,8                           ; dst_port
+%ifdef TUNNEL_BM
+    ; Cloudflare tunnel QUIC ports -> net/tunnel_bm.inc
+    mov r10d,eax
+    mov eax,r9d
+    sub eax,TBM_PORT_BASE
+    cmp eax,TBM_NCONN
+    jb .tunnel
+    mov eax,r10d
+%endif
     cmp r9d,DHCP_PORT_CLIENT
     jne .ret
     cmp r8d,DHCP_PORT_SERVER
@@ -104,6 +113,14 @@ net_udp_rx:
     sub eax,8
     mov edx,eax                         ; dhcp_len
     jmp net_dhcp_rx
+%ifdef TUNNEL_BM
+.tunnel:
+    lea rdx,[rdx+8]                     ; UDP payload
+    sub ecx,8
+    mov esi,r8d                         ; src_port
+    mov r8d,eax                         ; conn index
+    jmp tunnel_bm_udp_rx
+%endif
 .ret:
     ret
 
