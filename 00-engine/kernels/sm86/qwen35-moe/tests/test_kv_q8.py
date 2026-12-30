@@ -689,5 +689,77 @@ class SparseQ8Test(unittest.TestCase):
         np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
 
 
+class KvWriteBatchQ8Test(unittest.TestCase):
+    """Write kernel with batch > 1 at a non-zero start position (multi-row rows)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not OBJ.exists():
+            raise unittest.SkipTest(f"build {OBJ} first")
+        cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
+
+    def test_write_q8_batch3_start5(self):
+        rng = np.random.default_rng(111)
+        hdim, nhead, nkv, rope_dim, B, start_pos, rows = 256, 8, 2, 64, 3, 5, 8
+        kvwidth, qwidth = nkv * hdim, nhead * hdim
+        sqkv = rng.normal(0, 1, (B, 2 * qwidth)).astype(np.float32)
+        sk = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        sv = rng.normal(0, 1, (B, kvwidth)).astype(np.float32)
+        qn = rng.normal(0, 1, hdim).astype(np.float32)
+        kn = rng.normal(0, 1, hdim).astype(np.float32)
+        stride = q8_stride(kvwidth)
+
+        def run(name, klen, vlen):
+            mem = sass_emu.Memory()
+            sqkv_va = mem.alloc(sqkv.size * 4)
+            mem.put(sqkv_va, sqkv)
+            sk_va = mem.alloc(sk.size * 4)
+            mem.put(sk_va, sk)
+            sv_va = mem.alloc(sv.size * 4)
+            mem.put(sv_va, sv)
+            sqout_va = mem.alloc(qwidth * B * 4)
+            mem.put(sqout_va, np.zeros(qwidth * B, dtype=np.float32))
+            k_va = mem.alloc(klen)
+            mem.write(k_va, bytes(klen))
+            v_va = mem.alloc(vlen)
+            mem.write(v_va, bytes(vlen))
+            qn_va = mem.alloc(hdim * 4)
+            mem.put(qn_va, qn)
+            kn_va = mem.alloc(hdim * 4)
+            mem.put(kn_va, kn)
+            state_va = mem.alloc(16)
+            mem.put(state_va, np.array([0, start_pos, 0, 0], dtype=np.uint32))
+            cbuf = bytearray(0x1000)
+            struct.pack_into("<QQQQQ", cbuf, 0x160, sqkv_va, sk_va, sv_va, sqout_va, k_va)
+            struct.pack_into("<QQQ", cbuf, 0x188, v_va, qn_va, kn_va)
+            struct.pack_into("<Q", cbuf, 0x1a8, state_va)
+            struct.pack_into("<I", cbuf, 0x1b0, nhead)
+            struct.pack_into("<I", cbuf, 0x1b4, nkv)
+            struct.pack_into("<I", cbuf, 0x1b8, hdim)
+            struct.pack_into("<I", cbuf, 0x1bc, rope_dim)
+            struct.pack_into("<f", cbuf, 0x1c0, 1e-6)
+            struct.pack_into("<f", cbuf, 0x1c4, 1.0 / hdim)
+            struct.pack_into("<f", cbuf, 0x1c8, float(1e6 ** (-2.0 / rope_dim)))
+            struct.pack_into("<I", cbuf, 0x1cc, B)
+            self.kernels.launch(name, (nhead + 2 * nkv, B, 1), 128,
+                                bytes(cbuf[0x160:0x1d0]), mem, shmem=1024, regs=48)
+            return mem.read(k_va, klen), mem.read(v_va, vlen), mem.get(sqout_va, np.float32, B * qwidth)
+
+        kbf, vbf, qf = run("k_qk_norm_rope_kv_half", rows * kvwidth * 2, rows * kvwidth * 2)
+        kbq, vbq, qq = run("k_qk_norm_rope_kv_q8", rows * stride, rows * stride)
+        np.testing.assert_array_equal(qq, qf)
+        for bf, bq in ((kbf, kbq), (vbf, vbq)):
+            F = np.frombuffer(bf, np.float16).astype(np.float32).reshape(rows, kvwidth)
+            for r in range(rows):
+                row = bq[r * stride:(r + 1) * stride]
+                c = np.frombuffer(row[:kvwidth], np.int8).astype(np.float32).reshape(kvwidth // 32, 32)
+                sc = np.frombuffer(row[kvwidth:stride], np.float16).astype(np.float32)
+                dq = (c * sc[:, None]).reshape(kvwidth)
+                if np.any(F[r]):
+                    self.assertLess(float(np.max(np.abs(dq - F[r])) / np.max(np.abs(F[r]))), 0.02)
+                else:
+                    np.testing.assert_array_equal(dq, F[r])
+
+
 if __name__ == "__main__":
     unittest.main()
