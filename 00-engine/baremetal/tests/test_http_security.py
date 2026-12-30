@@ -46,7 +46,7 @@ class HttpSecurity(unittest.TestCase):
 
     def test_authentication(self):
         for route in (b"GET /v1/models", b"GET /screenshot", b"GET /apps/demo", b"GET /preview",
-                      b"GET /debug", b"POST /v1/chat/completions"):
+                      b"GET /debug", b"GET /log", b"POST /v1/chat/completions"):
             for fields in ([], [b"Authorization: Bearer short"],
                            [AUTH[:-1] + b"0"], [b"X-Authorization: Bearer " + TOKEN]):
                 headers, _ = self.exchange(request(route + b" HTTP/1.1", HOST, *fields), 401)
@@ -62,6 +62,11 @@ class HttpSecurity(unittest.TestCase):
         doc = json.loads(body)
         self.assertIn("model", doc)
         self.assertIn("arch", doc)
+
+    def test_log_route(self):
+        headers, body = self.exchange(request(b"GET /log HTTP/1.1", HOST, AUTH), 200)
+        self.assertIn(b"text/plain", headers)
+        self.assertIsInstance(body, bytes)
 
     def test_content_type(self):
         field = b"Content-Length: " + str(len(MESSAGES)).encode()

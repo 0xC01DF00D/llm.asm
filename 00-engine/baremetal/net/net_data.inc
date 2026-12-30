@@ -66,6 +66,7 @@ k_p_health:      db `/health`,0
 k_p_models:      db `/v1/models`,0
 k_p_shot:        db `/screenshot`,0
 k_p_debug:       db `/debug`,0
+k_p_log:         db `/log`,0
 k_p_chat:        db `/v1/chat/completions`,0
 k_p_apps_pre:    db `/apps/`,0
 
@@ -144,6 +145,7 @@ k_ct_json:       db `application/json`,0
 k_ct_bmp:        db `image/bmp`,0
 k_ct_sandbox:    db `text/html; charset=utf-8\r\nContent-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`,0
 k_ct_html:       db `text/html; charset=utf-8`,0
+k_ct_text:       db `text/plain; charset=utf-8`,0
 k_http_crlf:     db `\r\n`,0
 %ifdef CORS_ALLOW_ANY
 k_http_close_cl: db `Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: `,0
@@ -216,6 +218,7 @@ k_dbg_mtp:       db ',"mtp":',0
 k_dbg_lookup:    db ',"lookup":',0
 k_dbg_rounds:    db ',"rounds":',0
 k_dbg_acc:       db ',"acc":',0
+k_dbg_logseq:    db ',"logseq":',0
 k_dbg_tun:       db ',"tun":[',0
 k_dbg_comma:     db ',',0
 k_dbg_end_tun:   db ']}',0

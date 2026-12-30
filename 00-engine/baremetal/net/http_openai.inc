@@ -3702,7 +3702,7 @@ http_try_handle:
     lea rdx,[k_p_debug]
     call http_slice_eq
     test eax,eax
-    jz .chk_models
+    jz .chk_log
     test ebp,HTTP_AUTHORIZED
     jz .unauthorized
 %ifdef HTTP_LLM_DEBUG
@@ -3812,6 +3812,10 @@ http_try_handle:
     call http_buf_puts
     mov rax,[q35_hud_metrics+HM_MTP_ACC]
     call http_buf_u64
+    lea rsi,[k_dbg_logseq]
+    call http_buf_puts
+    mov rax,[chat_log_seq]
+    call http_buf_u64
 %ifdef TBM_NCONN
     lea rsi,[k_dbg_tun]
     call http_buf_puts
@@ -3841,6 +3845,48 @@ http_try_handle:
     mov rdi,rbx
     lea rsi,[k_http_200]
     lea rdx,[k_ct_json]
+    call http_send_simple
+    jmp .finish_conn
+
+.chk_log:
+    ; GET /log (token required): tail of the TUI/chat text log as text/plain.
+    ; chat_log_buf holds {char, colour-tag} entries; the tag is dropped here.
+    ; Clients follow it live: /debug's logseq is the monotonic char count.
+    mov rdi,[rsp+16]
+    mov esi,[rsp+24]
+    lea rdx,[k_p_log]
+    call http_slice_eq
+    test eax,eax
+    jz .chk_models
+    test ebp,HTTP_AUTHORIZED
+    jz .unauthorized
+    mov eax,[chat_log_count]
+    cmp eax,32768
+    jbe .lg_n
+    mov eax,32768
+.lg_n:
+    mov ecx,[chat_log_head]
+    sub ecx,eax
+    and ecx,(1<<20)-1
+    lea rdi,[http_resp_buf]
+    lea rsi,[chat_log_buf]
+.lg_lp:
+    test eax,eax
+    jz .lg_done
+    mov dl,[rsi+rcx*2]
+    mov [rdi],dl
+    inc rdi
+    inc ecx
+    and ecx,(1<<20)-1
+    dec eax
+    jmp .lg_lp
+.lg_done:
+    lea rcx,[http_resp_buf]
+    mov r8,rdi
+    sub r8,rcx
+    mov rdi,rbx
+    lea rsi,[k_http_200]
+    lea rdx,[k_ct_text]
     call http_send_simple
     jmp .finish_conn
 
