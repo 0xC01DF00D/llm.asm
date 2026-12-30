@@ -2,7 +2,7 @@
 
 Run with a python that has numpy (macOS: /usr/bin/python3):
 
-    /usr/bin/python3 -m unittest -v tests/test_kv_q8.py
+    /usr/bin/python3 tests/test_kv_q8.py
 
 The q8 KV plane layout (see kv_blocks.inc):
     row r at r * (kvwidth + kvwidth/32) bytes
@@ -132,6 +132,62 @@ class AttnGateQ8Test(unittest.TestCase):
 
     def test_attn_gate_256_stripes_q8(self):
         self._run("k_attn_gate_256_stripes_q8", 256, rows=40, last=39, stripes=8)
+
+
+class Flash256Q8Test(unittest.TestCase):
+    """k_flash256_q8 (16-query x 64-channel panel prefill) against numpy."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not OBJ.exists():
+            raise unittest.SkipTest(f"build {OBJ} first")
+        cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
+
+    def _run(self, pos, B, seed):
+        rng = np.random.default_rng(seed)
+        hdim, nhead, nkv, gqa_shift = 256, 1, 1, 0
+        kvwidth = nkv * hdim
+        rows = pos + B
+        q = rng.normal(0, 1, (B, hdim)).astype(np.float32)
+        gate = rng.normal(0, 1, (B, hdim)).astype(np.float32)
+        krows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        vrows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        kc, ks = q8_encode(krows)
+        vc, vs = q8_encode(vrows)
+        kbuf, vbuf = q8_pack(kc, ks), q8_pack(vc, vs)
+        kdeq, vdeq = q8_dequant(kc, ks), q8_dequant(vc, vs)
+
+        mem = sass_emu.Memory()
+        sq_va = mem.alloc(q.size * 4)
+        mem.put(sq_va, q)
+        kv_va = mem.alloc(len(kbuf))
+        mem.write(kv_va, kbuf)
+        vv_va = mem.alloc(len(vbuf))
+        mem.write(vv_va, vbuf)
+        sqkv_va = mem.alloc(2 * q.size * 4)
+        mem.put(sqkv_va, np.concatenate([q, gate], axis=1))
+        out_va = mem.alloc(q.size * 4)
+        mem.put(out_va, np.zeros(q.size, dtype=np.float32))
+        cbuf = bytearray(0x200)
+        struct.pack_into("<QQQQQ", cbuf, 0x160, sq_va, kv_va, vv_va, sqkv_va, out_va)
+        struct.pack_into("<I", cbuf, 0x198, gqa_shift)
+        struct.pack_into("<III", cbuf, 0x1a4, hdim, kvwidth, pos)
+        self.kernels.launch("k_flash256_q8", (nhead, B // 16, 4), 32,
+                            bytes(cbuf[0x160:0x1b0]), mem, shmem=2048, regs=224)
+        got = mem.get(out_va, np.float32, q.size).reshape(B, hdim)
+        ref = np.zeros_like(q)
+        for i in range(B):
+            s = (kdeq[:pos + i + 1] @ q[i]) / 16.0
+            p = np.exp(s - s.max())
+            p /= p.sum()
+            ref[i] = (p @ vdeq[:pos + i + 1]) * (1.0 / (1.0 + np.exp(-gate[i])))
+        np.testing.assert_allclose(got, ref, rtol=1e-3, atol=2e-3)
+
+    def test_flash256_q8_single_tile(self):
+        self._run(0, 16, 11)
+
+    def test_flash256_q8_multi_tile(self):
+        self._run(32, 16, 53)
 
 
 if __name__ == "__main__":

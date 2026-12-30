@@ -224,7 +224,25 @@ KERNEL %1
     S_IADD3_I R9, R9, -1, RZ, CTRL_ALU(6)
     S_BRA .kh, PRED_PT, CTRL_ALU(5)
 .kh_done:
-    S_IMAD_I R32, R8, 256, R5, CTRL_ALU(6)
+%ifdef KV_Q8_KERNEL
+ %ifdef Q4_BLOCKS
+    %error "KV_Q8_KERNEL: FLASH256 does not support Q4_BLOCKS"
+ %endif
+    ; q8: row stride = kvwidth + kvwidth>>4
+    S_SHF_R_U32_I 192, R7, 4, CTRL_ALU(1)
+    S_IADD3_R 192, R7, 192, RZ, CTRL_ALU(6)
+%endif
+    S_IMAD_I R32, R8, 256, R5, CTRL_ALU(6)      ; head_elem_K = kh*256 + 2*ti
+%ifdef KV_Q8_KERNEL
+    ; delta_K so that scale_ptr = code_ptr + delta_K (kvwidth + (head>>5)*2 - head)
+    S_SHF_R_U32_I 193, R32, 5, CTRL_ALU(1)
+    S_SHL_I 193, 193, 1, CTRL_ALU(6)
+    S_IADD3_R 193, R7, 193, RZ, CTRL_ALU(6)
+    S_ISUB_R 193, 193, R32, CTRL_ALU(6)
+    S_IMAD_R R32, R4, 192, R32, CTRL_ALU(6)    ; + g_row * stride
+    S_IMAD_WIDE_U32_I R14, R32, 1, R14, CTRL_ALU(6)
+    S_IMAD_WIDE_U32_I R16, 192, 8, R14, CTRL_ALU(1)
+%else
     S_IMAD_R R32, R4, R7, R32, CTRL_ALU(6)
 %ifdef Q4_BLOCKS
     S_MOV_R R92, R32, CTRL_ALU(1)     ; lane's first K element in each page
@@ -232,10 +250,22 @@ KERNEL %1
     S_IMAD_WIDE_U32_I R14, R32, 2, R14, CTRL_ALU(6)
     S_IMAD_WIDE_U32_I R16, R7, 16, R14, CTRL_ALU(1)
 %endif
+%endif
     S_SHF_R_U32_I R32, R0, 3, CTRL_ALU(1)
     S_LOP3_I R33, R0, 7, LOP3_AND, CTRL_ALU(6)
     S_IMAD_I R33, R33, 8, R3, CTRL_ALU(6)
-    S_IMAD_I R33, R8, 256, R33, CTRL_ALU(6)
+    S_IMAD_I R33, R8, 256, R33, CTRL_ALU(6)     ; head_elem_V
+%ifdef KV_Q8_KERNEL
+    S_SHF_R_U32_I 194, R33, 5, CTRL_ALU(1)
+    S_SHL_I 194, 194, 1, CTRL_ALU(6)
+    S_IADD3_R 194, R7, 194, RZ, CTRL_ALU(6)
+    S_ISUB_R 194, 194, R33, CTRL_ALU(6)       ; delta_V
+    S_IMAD_R R32, R32, 192, R33, CTRL_ALU(6)   ; + row * stride
+    S_IMAD_WIDE_U32_I R80, R32, 1, R80, CTRL_ALU(6)
+    S_IMAD_WIDE_U32_I R82, 192, 4, R80, CTRL_ALU(1)
+    S_IMAD_WIDE_U32_I R84, 192, 8, R80, CTRL_ALU(1)
+    S_IMAD_WIDE_U32_I R86, 192, 12, R80, CTRL_ALU(1)
+%else
     S_IMAD_R R32, R32, R7, R33, CTRL_ALU(6)
 %ifdef Q4_BLOCKS
     S_MOV_R R93, R32, CTRL_ALU(1)     ; lane's first V element in each page
@@ -244,6 +274,7 @@ KERNEL %1
     S_IMAD_WIDE_U32_I R82, R7, 8, R80, CTRL_ALU(1)
     S_IMAD_WIDE_U32_I R84, R7, 16, R80, CTRL_ALU(1)
     S_IMAD_WIDE_U32_I R86, R7, 24, R80, CTRL_ALU(1)
+%endif
 %endif
     S_SHL_I R30, R0, 4, CTRL_ALU(1)
     S_SHF_R_U32_I R31, R0, 4, CTRL_ALU(1)
@@ -289,11 +320,41 @@ KERNEL %1
 .mapped:
 %endif
     ; Stage 16 rows x 64 FP16 values while the warp multiplies Q by K.
+%ifdef KV_Q8_KERNEL
+    ; q8: 8 int8 codes + fp16 group scale per 16-byte fp16 chunk
+    %assign _i 0
+    %rep 4
+        S_LDG_E_64 (200+2*_i), (80+2*_i), 0, CTRL_WR(_i, 1)
+        S_IMAD_WIDE_U32_I (212+2*_i), 194, 1, (80+2*_i), CTRL_ALU(1)
+        S_LDG_E_U16 (208+_i), (212+2*_i), 0, CTRL_WR(_i, 1)
+        %assign _i _i+1
+    %endrep
+    %assign _i 0
+    %rep 4
+        S_F16_TO_F32_H0 220, (208+_i), CTRL_WAIT((1 << _i), 1)
+        %assign _t 0
+        %rep 4
+            %assign _c (200 + 2*_i + (_t >> 1))
+            %assign _m0 ((_t & 1) ? 0xaaa2 : 0x8880)
+            %assign _m1 ((_t & 1) ? 0xbbb3 : 0x9991)
+            S_PRMT_I 221, _c, _m0, RZ, CTRL_ALU(1)
+            S_PRMT_I 222, _c, _m1, RZ, CTRL_ALU(1)
+            S_I2F_S32 221, 221, CTRL_ALU(1)
+            S_I2F_S32 222, 222, CTRL_ALU(1)
+            S_FMUL_R 221, 221, 220, CTRL_ALU(1)
+            S_FMUL_R 222, 222, 220, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (64+4*_i+_t), 222, 221, CTRL_ALU(1)
+            %assign _t _t+1
+        %endrep
+        %assign _i _i+1
+    %endrep
+%else
     %assign _i 0
     %rep 4
         S_LDG_E_128 (64+4*_i), (80+2*_i), 0, CTRL_WR(_i, 1)
         %assign _i _i+1
     %endrep
+%endif
     %assign _i 0
     %rep 4
         S_STS_128 R30, (_i*512), (64+4*_i), CTRL_RD_WAIT(4, (1 << _i), 1)
@@ -305,6 +366,68 @@ KERNEL %1
         %assign _i _i+1
     %endrep
     S_NOP CTRL_WAIT(16, 1)
+%ifdef KV_Q8_KERNEL
+    %assign _k 0
+    %rep 4
+        S_IMAD_WIDE_U32_I 195, 193, 1, R14, CTRL_ALU(1)  ; row A scale base
+        S_IMAD_WIDE_U32_I 197, 193, 1, R16, CTRL_ALU(1)  ; row B scale base
+        %assign _ga ((_k >> 1))
+        %assign _gb ((_k >> 1) + 1)
+        S_LDG_E_U16 199, 195, (_ga*2), CTRL_WR(0, 1)
+        S_LDG_E_U16 201, 197, (_ga*2), CTRL_WR(0, 1)
+        S_LDG_E_U16 200, 195, (_gb*2), CTRL_WR(2, 1)
+        S_LDG_E_U16 202, 197, (_gb*2), CTRL_WR(2, 1)
+        %assign _i 0
+        %rep 4
+            %assign _j (_k+_i)
+            S_LDG_E_U16 (64+4*_i), R14, (_j*16),   CTRL_WR(_i, 1)
+            S_LDG_E_U16 (65+4*_i), R14, (_j*16+8), CTRL_WR(_i, 1)
+            S_LDG_E_U16 (66+4*_i), R16, (_j*16),   CTRL_WR(_i, 1)
+            S_LDG_E_U16 (67+4*_i), R16, (_j*16+8), CTRL_WR(_i, 1)
+            %assign _i _i+1
+        %endrep
+        %assign _i 0
+        %rep 4
+            %assign _sa (199 + (_i >= 2))
+            %assign _sb (201 + (_i >= 2))
+            %assign _d (64 + 4*_i)
+            S_F16_TO_F32_H0 203, _sa, CTRL_WAIT((1 << _i), 1)
+            S_F16_TO_F32_H0 204, _sb, CTRL_ALU(1)
+            S_PRMT_I 205, _d, 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 206, _d, 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 205, 205, CTRL_ALU(1)
+            S_I2F_S32 206, 206, CTRL_ALU(1)
+            S_FMUL_R 205, 205, 203, CTRL_ALU(1)
+            S_FMUL_R 206, 206, 203, CTRL_ALU(1)
+            S_F32_TO_F16_PACK _d, 206, 205, CTRL_ALU(1)
+            S_PRMT_I 205, (_d+1), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 206, (_d+1), 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 205, 205, CTRL_ALU(1)
+            S_I2F_S32 206, 206, CTRL_ALU(1)
+            S_FMUL_R 205, 205, 203, CTRL_ALU(1)
+            S_FMUL_R 206, 206, 203, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (_d+1), 206, 205, CTRL_ALU(1)
+            S_PRMT_I 205, (_d+2), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 206, (_d+2), 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 205, 205, CTRL_ALU(1)
+            S_I2F_S32 206, 206, CTRL_ALU(1)
+            S_FMUL_R 205, 205, 204, CTRL_ALU(1)
+            S_FMUL_R 206, 206, 204, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (_d+2), 206, 205, CTRL_ALU(1)
+            S_PRMT_I 205, (_d+3), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 206, (_d+3), 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 205, 205, CTRL_ALU(1)
+            S_I2F_S32 206, 206, CTRL_ALU(1)
+            S_FMUL_R 205, 205, 204, CTRL_ALU(1)
+            S_FMUL_R 206, 206, 204, CTRL_ALU(4)
+            S_F32_TO_F16_PACK (_d+3), 206, 205, CTRL_ALU(4)
+            S_HMMA_16816_F32 R48, (96+4*(_k+_i)), _d, R48, CTRL_ALU(4)
+            S_HMMA_16816_F32 R52, (96+4*(_k+_i)), (_d+2), R52, CTRL_ALU(4)
+            %assign _i _i+1
+        %endrep
+        %assign _k _k+4
+    %endrep
+%else
     %assign _k 0
     %rep 4
         %assign _i 0
@@ -323,6 +446,7 @@ KERNEL %1
         %endrep
         %assign _k _k+4
     %endrep
+%endif
     S_ISETP_U32_R CMP_EQ, P4, R38, R39, CTRL_YLD(13)
     S_NOP CTRL_YLD(12)
     %assign _i 0
@@ -398,6 +522,15 @@ KERNEL %1
         S_HMMA_16816_F16 (160+2*_i), R56, (64+2*_i), (160+2*_i), CTRL_WAIT(((_i&1)==0) << (_i/2), 4)
         %assign _i _i+1
     %endrep
+%ifdef KV_Q8_KERNEL
+    S_IMAD_WIDE_U32_I R14, 192, 16, R14, CTRL_ALU(1)
+    S_IMAD_WIDE_U32_I R16, 192, 16, R16, CTRL_ALU(1)
+    %assign _i 0
+    %rep 4
+        S_IMAD_WIDE_U32_I (80+2*_i), 192, 16, (80+2*_i), CTRL_ALU(1)
+        %assign _i _i+1
+    %endrep
+%else
     S_IMAD_WIDE_U32_I R14, R7, 32, R14, CTRL_ALU(1)
     S_IMAD_WIDE_U32_I R16, R7, 32, R16, CTRL_ALU(1)
     %assign _i 0
@@ -405,6 +538,7 @@ KERNEL %1
         S_IMAD_WIDE_U32_I (80+2*_i), R7, 32, (80+2*_i), CTRL_ALU(1)
         %assign _i _i+1
     %endrep
+%endif
     S_IADD3_I R38, R38, 16, RZ, CTRL_ALU(6)
     S_BRA .tile, PRED_NP4, CTRL_ALU(5)
     ; The gate follows its query in the interleaved raw projection.
@@ -449,6 +583,9 @@ KERNEL %1
     FINISH
 %endmacro
 FLASH256 k_flash256_half
+%define KV_Q8_KERNEL
+FLASH256 k_flash256_q8
+%undef KV_Q8_KERNEL
 
 ; Exact QSA-ordered (kpool=4, n_group=8, nbatch_fa=32, scale_h2*Q, HMMA.16816.F16)
 ; prefill flash attention for hdim=256, FP16 KV, B > 8, position + B <= 2048.
