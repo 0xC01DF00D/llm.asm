@@ -533,5 +533,161 @@ class KvWriteQ8Test(unittest.TestCase):
         self._check(128, nhead=8, nkv=2)
 
 
+class SparseQ8Test(unittest.TestCase):
+    """Sparse QSA / decode kernels with q8 KV (positions >= 2052 path).
+
+    A synthetic indexer (two identity pools covering the first 8 rows, rmask
+    all-ones) drives the sparse kernels; the q8 variant must equal the fp16 one.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        if not OBJ.exists():
+            raise unittest.SkipTest(f"build {OBJ} first")
+        cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
+
+    def _kv(self, seed, nkv=1, rows=32):
+        rng = np.random.default_rng(seed)
+        kvwidth = nkv * 256
+        krows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        vrows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        kc, ks = q8_encode(krows)
+        vc, vs = q8_encode(vrows)
+        return (q8_pack(kc, ks), q8_pack(vc, vs),
+                q8_dequant(kc, ks).astype(np.float16).tobytes(),
+                q8_dequant(vc, vs).astype(np.float16).tobytes())
+
+    def test_qsa_sparse_gqa8_q8(self):
+        rng = np.random.default_rng(101)
+        nhead, nkv, gqa_shift, B = 8, 1, 3, 8
+        qwidth = nhead * 256
+        q = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        gate = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        kq8, vq8, kf16, vf16 = self._kv(101)
+        grp_n = np.array([2], np.uint32)
+        grp_pools = np.array([0, 1], np.uint32)
+        grp_rmask = np.array([0xFF, 0xFF], np.uint32)
+
+        def run(name, kb, vb, regs):
+            mem = sass_emu.Memory()
+            sq_va = mem.alloc(q.size * 4)
+            mem.put(sq_va, q)
+            kv_va = mem.alloc(len(kb))
+            mem.write(kv_va, kb)
+            vv_va = mem.alloc(len(vb))
+            mem.write(vv_va, vb)
+            sqkv_va = mem.alloc(2 * q.size * 4)
+            mem.put(sqkv_va, np.concatenate([q, gate], axis=1))
+            out_va = mem.alloc(q.size * 4)
+            mem.put(out_va, np.zeros(q.size, dtype=np.float32))
+            gp_va = mem.alloc(8)
+            mem.put(gp_va, grp_pools)
+            gr_va = mem.alloc(8)
+            mem.put(gr_va, grp_rmask)
+            gn_va = mem.alloc(4)
+            mem.put(gn_va, grp_n)
+            cbuf = bytearray(0x1000)
+            struct.pack_into("<QQQQQ", cbuf, 0x160, sq_va, kv_va, vv_va, sqkv_va, out_va)
+            struct.pack_into("<I", cbuf, 0x198, gqa_shift)
+            struct.pack_into("<IIII", cbuf, 0x1a0, B, qwidth, nkv * 256, 0)
+            struct.pack_into("<Q", cbuf, 0x1b0, 0)
+            struct.pack_into("<QQQ", cbuf, 0x1b8, gp_va, gr_va, gn_va)
+            self.kernels.launch(name, (nkv, 1, 1), 128, bytes(cbuf[0x160:0x1d0]),
+                                mem, shmem=8704, regs=regs)
+            return mem.get(out_va, np.float32, q.size).reshape(B, qwidth)
+
+        a = run("k_flash256_qsa_sparse_gqa8", kf16, vf16, 232)
+        b = run("k_flash256_qsa_sparse_gqa8_q8", kq8, vq8, 248)
+        self.assertGreater(float(np.max(np.abs(a))), 0.2)
+        np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
+
+    def test_qsa_sparse_1w_q8(self):
+        rng = np.random.default_rng(102)
+        nhead, nkv, B = 1, 1, 8
+        qwidth = nhead * 256
+        q = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        gate = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
+        kq8, vq8, kf16, vf16 = self._kv(102)
+        grp_n = np.array([2], np.uint32)
+        grp_pools = np.array([0, 1], np.uint32)
+        grp_rmask = np.array([0xFF, 0xFF], np.uint32)
+
+        def run(name, kb, vb, regs):
+            mem = sass_emu.Memory()
+            sq_va = mem.alloc(q.size * 4)
+            mem.put(sq_va, q)
+            kv_va = mem.alloc(len(kb))
+            mem.write(kv_va, kb)
+            vv_va = mem.alloc(len(vb))
+            mem.write(vv_va, vb)
+            sqkv_va = mem.alloc(2 * q.size * 4)
+            mem.put(sqkv_va, np.concatenate([q, gate], axis=1))
+            out_va = mem.alloc(q.size * 4)
+            mem.put(out_va, np.zeros(q.size, dtype=np.float32))
+            gp_va = mem.alloc(8)
+            mem.put(gp_va, grp_pools)
+            gr_va = mem.alloc(8)
+            mem.put(gr_va, grp_rmask)
+            gn_va = mem.alloc(4)
+            mem.put(gn_va, grp_n)
+            cbuf = bytearray(0x1000)
+            struct.pack_into("<QQQQQ", cbuf, 0x160, sq_va, kv_va, vv_va, sqkv_va, out_va)
+            struct.pack_into("<I", cbuf, 0x198, 0)
+            struct.pack_into("<IIII", cbuf, 0x1a0, B, qwidth, nkv * 256, 0)
+            struct.pack_into("<Q", cbuf, 0x1b0, 0)
+            struct.pack_into("<QQQ", cbuf, 0x1b8, gp_va, gr_va, gn_va)
+            self.kernels.launch(name, (nhead, 1, 4), 32, bytes(cbuf[0x160:0x1d0]),
+                                mem, shmem=2048, regs=regs)
+            return mem.get(out_va, np.float32, q.size).reshape(B, qwidth)
+
+        a = run("k_flash256_qsa_sparse", kf16, vf16, 232)
+        b = run("k_flash256_qsa_sparse_q8", kq8, vq8, 248)
+        self.assertGreater(float(np.max(np.abs(a))), 0.2)
+        np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
+
+    def test_dec_gqa8_sparse_q8(self):
+        rng = np.random.default_rng(103)
+        nhead, nkv, gqa_shift, start_pos = 8, 1, 3, 11
+        qwidth = nhead * 256
+        q = rng.normal(0, 1, (1, qwidth)).astype(np.float32)
+        gate = rng.normal(0, 1, (1, qwidth)).astype(np.float32)
+        kq8, vq8, kf16, vf16 = self._kv(103, rows=16)
+        sel = np.zeros((1, 512), np.int32)
+        sel[0, 0] = 1
+
+        def run(name, kb, vb, regs):
+            mem = sass_emu.Memory()
+            sq_va = mem.alloc(q.size * 4)
+            mem.put(sq_va, q)
+            kv_va = mem.alloc(len(kb))
+            mem.write(kv_va, kb)
+            vv_va = mem.alloc(len(vb))
+            mem.write(vv_va, vb)
+            sqkv_va = mem.alloc(2 * q.size * 4)
+            mem.put(sqkv_va, np.concatenate([q, gate], axis=1))
+            out_va = mem.alloc(q.size * 4)
+            mem.put(out_va, np.zeros(q.size, dtype=np.float32))
+            state_va = mem.alloc(16)
+            mem.put(state_va, np.array([0, start_pos, 0, 0], dtype=np.uint32))
+            sel_va = mem.alloc(sel.size * 4)
+            mem.put(sel_va, sel.ravel())
+            cbuf = bytearray(0x1000)
+            struct.pack_into("<QQQQQQ", cbuf, 0x160, sq_va, kv_va, vv_va, sqkv_va, out_va, state_va)
+            struct.pack_into("<I", cbuf, 0x190, nhead)
+            struct.pack_into("<I", cbuf, 0x194, nkv)
+            struct.pack_into("<I", cbuf, 0x198, gqa_shift)
+            struct.pack_into("<f", cbuf, 0x19c, 1.0 / 16.0)
+            struct.pack_into("<Q", cbuf, 0x1a0, 0)
+            struct.pack_into("<Q", cbuf, 0x1a8, sel_va)
+            self.kernels.launch(name, (nkv, 1, 4), 128, bytes(cbuf[0x160:0x1b0]),
+                                mem, shmem=8192, regs=regs)
+            return mem.get(out_va, np.float32, q.size).reshape(1, qwidth)
+
+        a = run("k_flash256_dec_gqa8_sparse", kf16, vf16, 224)
+        b = run("k_flash256_dec_gqa8_sparse_q8", kq8, vq8, 248)
+        self.assertGreater(float(np.max(np.abs(a))), 0.2)
+        np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
+
+
 if __name__ == "__main__":
     unittest.main()
