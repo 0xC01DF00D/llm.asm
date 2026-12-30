@@ -44,8 +44,15 @@ into llm.asm.
     is refused at runtime for Q4_BLOCKS (paged KV) and SM120 builds.
   - `tests/test_kv_q8.py` (make test-kv-q8): sass_emu differential tests for
     the write kernel and every read kernel against the fp16 kernels / numpy.
-  Open: run on the 3090 (`--kv-int8`) for logits parity vs FP16 KV, 128K
-  context and throughput.
+  Open (hardware): run on the 3090 with `--kv-int8`:
+  - `python3 tests/test_parity.py build/qwen35 <model.gguf> --gpu 0 --kv-int8`
+    (compares the int8-KV greedy continuation against the FP16-KV run),
+  - a long-context run (128K) to confirm the 2x KV saving and the sparse
+    decode/prefill kernels at position >= 2052,
+  - throughput before/after (`--tokens -p ... -n N`).
+  Note: q8 attention dequantizes codes to fp16/fp32 in registers, which adds
+  ALU in the attention kernels; the win is capacity (2x KV), not attention
+  throughput.
 
 - Strata: `docs/INKLING_KV.md` — `--kv auto` → FP8 on CUDA by default
   ("KL 0.005 against FP16", top-1 95–98 %), half the bytes of FP16.
