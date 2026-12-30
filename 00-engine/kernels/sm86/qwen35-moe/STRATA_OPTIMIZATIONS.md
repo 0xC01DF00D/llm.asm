@@ -44,6 +44,11 @@ into llm.asm.
     is refused at runtime for Q4_BLOCKS (paged KV) and SM120 builds.
   - `tests/test_kv_q8.py` (make test-kv-q8): sass_emu differential tests for
     the write kernel and every read kernel against the fp16 kernels / numpy.
+  Host path checked without a GPU (trace NVRM, `00-engine/tools/trace`):
+  synthetic qwen35-0.8b (4 layers) runs to completion with `--kv-int8` and
+  launches `k_qk_norm_rope_kv_q8` (grid 12 x 512 / 12 x 90), the q8 prefill
+  `k_flash256_qsa_q8` (r248) and the q8 decode `k_attn_gate_256_q8`, i.e. the
+  same launch counts as the fp16 run with the q8 kernels substituted.
   Open (hardware): run on the 3090 with `--kv-int8`:
   - `python3 tests/test_parity.py build/qwen35 <model.gguf> --gpu 0 --kv-int8`
     (compares the int8-KV greedy continuation against the FP16-KV run),
