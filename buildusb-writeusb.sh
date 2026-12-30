@@ -42,8 +42,11 @@ declare -A MODELS=(
     [4b]="Qwen3.5-4B Q8_0|models--unsloth--Qwen3.5-4B-GGUF/snapshots/*/Qwen3.5-4B-Q8_0.gguf|"
     [9b]="Qwen3.5-9B Q8_0|models--unsloth--Qwen3.5-9B-GGUF/snapshots/*/Qwen3.5-9B-Q8_0.gguf|"
     [qwen4]="Qwen4-35B-A3B UD-IQ4_XS + PLE n-gram|models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/*/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf|models--alesha-pro--Qwen4-35B-A3B-GSQ-RCO-Uncensored-GGUF/snapshots/*/ngram/Qwen4-35B-A3B-ngram-IQ4_NL.gguf:models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/*/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+    # abliterated Qwen4-35B-A3B: same UD-IQ4_XS tier layout and byte sizes as
+    # qwen4 (sha256 differs) - drop-in replacement
+    [qwen4abl]="Qwen4-35B-A3B abliterated UD-IQ4_XS + PLE|models--SC117--Qwen4-35B-A3B-abliterated-UD-GGUF/snapshots/*/UD-IQ4_XS/Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00001-of-00002.gguf|models--SC117--Qwen4-35B-A3B-abliterated-UD-GGUF/snapshots/*/UD-IQ4_XS/Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00002-of-00002.gguf"
 )
-MODEL_ORDER=(0.8b 2b 4b 9b qwen4)
+MODEL_ORDER=(0.8b 2b 4b 9b qwen4 qwen4abl)
 
 first_match() {   # :-separated globs relative to $HF -> newest match or fail
     local pats pat m
@@ -67,6 +70,7 @@ resolve_model() {   # sets GGUF, PLE, MODEL_DESC, MODEL_TAG
         4|4b) key=4b ;;
         9|9b) key=9b ;;
         q4|qwen4|qwen4-35b|35b) key=qwen4 ;;
+        q4abl|qwen4abl|abl|abliterated) key=qwen4abl ;;
     esac
     if [[ -n ${MODELS[$key]+x} ]]; then
         IFS='|' read -r MODEL_DESC g p <<<"${MODELS[$key]}"
