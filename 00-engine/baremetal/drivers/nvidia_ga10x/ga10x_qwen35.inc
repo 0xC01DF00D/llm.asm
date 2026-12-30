@@ -843,6 +843,16 @@ ga102_run_qwen35:
     mov dword [scroll_top],0
     mov dword [background],0x000a0f18
     mov dword [foreground],0x00ffffff
+    ; /unlock requested: signal gpu_probe to redo the GPU init with the
+    ; tensor-core unlock forced (bypass the display-ownership gate).
+    xor eax,eax
+    cmp dword [gpu_relaunch],0
+    je .q35_ret
+    mov dword [gpu_relaunch],0
+    mov dword [gpu_unlock_state],0
+    mov dword [gpu_unlock_force],1
+    mov eax,1
+.q35_ret:
     pop r13
     pop r12
     pop rbx

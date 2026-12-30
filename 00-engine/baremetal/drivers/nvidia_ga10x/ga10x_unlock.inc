@@ -361,6 +361,8 @@ ga10x_tensor_unlock:
 
 %ifndef GPU_TENSOR_UNLOCK_FORCE
     ; --- Gate 3: an FLR resets the display engine; never blank the console ---
+    cmp dword [gpu_unlock_force],0
+    jne .display_ok                 ; /unlock requested it explicitly
     mov rax,[gop_owner]
     test rax,rax
     jz .display_ok

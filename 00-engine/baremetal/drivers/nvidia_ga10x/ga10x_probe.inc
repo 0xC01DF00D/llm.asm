@@ -220,6 +220,7 @@ gpu_probe:
     show64 k_fw_dmem,[vbios_out+24]
     show64 k_fw_if,[vbios_out+32]
     call nl
+.q35_redo:
     call ga102_run_fwsec_frts
     test eax,eax
     jz .done
@@ -228,6 +229,8 @@ gpu_probe:
     jz .done
 %ifdef QWEN35_ENGINE
     call ga102_run_qwen35
+    test eax,eax
+    jnz .q35_redo
 %else
     call ga102_run_m3
 %endif

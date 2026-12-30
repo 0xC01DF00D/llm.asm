@@ -99,6 +99,8 @@ wpr_in: resq 8
 wpr_out: resq 8
 m1_hs_params: resb 64
 gpu_unlock_state: resd 1
+gpu_relaunch: resd 1                ; /unlock: redo GPU init with unlock forced
+gpu_unlock_force: resd 1            ; /unlock: bypass the display-ownership gate
 resb 3
 gpu_unlock_chip: resd 1
 gpu_unlock_cmd: resd 1

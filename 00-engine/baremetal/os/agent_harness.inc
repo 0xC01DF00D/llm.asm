@@ -3124,9 +3124,25 @@ os_main_run:
     lea rsi,[k_os_c_shutdown]
     call tc_streq
     test eax,eax
-    jz .run_prompt
+    jz .chk_unlock
     call poweroff
     jmp .os_lp
+
+.chk_unlock:
+    ; /unlock: exit the chat; ga102_run_qwen35 sees gpu_relaunch and ga10x_probe
+    ; re-runs FWSEC-FRTS -> M2 -> qwen35 with the unlock forced (FLR blanks the
+    ; display, the HUD/TUN/TENSOR lines still render to the framebuffer).
+    lea rdi,[agent_input_buf]
+    lea rsi,[k_os_c_unlock]
+    call tc_streq
+    test eax,eax
+    jz .run_prompt
+    mov edi,CTAG_AMBER
+    call wm_chat_set_tag
+    lea rdi,[k_os_unlock_msg]
+    call wm_chat_puts
+    mov dword [gpu_relaunch],1
+    jmp .os_exit
 
 .run_prompt:
     lea rdi,[agent_input_buf]
