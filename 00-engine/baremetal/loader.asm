@@ -615,6 +615,7 @@ check_model:
 ; Phase-1 QUIC/TLS 1.3 crypto substrate (tunnel connector): HKDF/HMAC on the
 ; existing SHA-256, AES-GCM via AES-NI+PCLMULQDQ, and X25519.
 %include "load/sha256.inc"
+%include "net/tunnel_token.inc"
 %include "net/crypto_hkdf.inc"
 %include "net/crypto_aesgcm.inc"
 %include "net/crypto_x25519.inc"

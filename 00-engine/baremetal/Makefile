@@ -39,7 +39,7 @@ USB_OUT ?= build/llm-asm-$(TARGET)-usb.img
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 NVPROBE := build/nvprobe
 
-.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit test-unlock test-crypto test-p384 test-tls13 test-tunnel
+.PHONY: all qwen35-efi iso usb-img media boot verify test-net clean fuzz fuzz-replay nvprobe nvprobe-audit bmnet bmnet-test netprobe netprobe-test bmload test-bmload bmload-test bmb-media bmb-blobs-test bmb bmb-audit bmb-audit-all bmb-sim-m1 bmb-sim-m2 ehsim ehsim-test m3blob m3sim m3hw m3hw-audit m5blob m5sim m5sim-test m5hw m5hw-audit test-unlock test-crypto test-p384 test-tls13 test-tunnel test-token
 
 NET_DEPS := $(wildcard hal/*.inc drivers/net_*/*.inc drivers/usb_xhci/*.inc net/*.inc)
 
@@ -167,6 +167,10 @@ test-p384: tests/test_p384.py
 # Retry -> TLS 1.3 -> 1-RTT -> capnp RPC bootstrap + registerConnection.
 test-tunnel: tests/test_tunnel.py tests/tunnel_probe.asm
 	python3 tests/test_tunnel.py
+
+# Cloudflare tunnel token parsing (base64 JSON {a,s,t,e}) tests.
+test-token: tests/test_token.py tests/token_probe.asm
+	python3 tests/test_token.py
 
 $(NVPROBE)/optical/esp.img: $(NVPROBE)/BOOTX64.EFI
 	rm -f $@
