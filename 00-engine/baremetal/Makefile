@@ -96,7 +96,7 @@ build/nasm.flags: build/nasm.flags.force | build
 	@cmp -s $@ $@.tmp 2>/dev/null && rm -f $@.tmp || mv -f $@.tmp $@
 
 # The flat EFI loader uses intentional absolute relocations, including in its PE fixups.
-EFI_RELOC_FLAGS := $(shell nasm -h | awk '$$1 ~ /^reloc-abs-(dword|qword)$$/ { print "-w-" $$1 }')
+EFI_RELOC_FLAGS := $(shell (nasm -h; nasm -h -w) 2>/dev/null | awk '$$1 ~ /^reloc-abs-(dword|qword)$$/ { print "-w-" $$1 }' | sort -u)
 
 ifneq ($(GPU_DRIVER),amd_polaris10)
 build/BOOTX64.EFI: loader.asm $(wildcard *.inc ui/*.inc $(DRV_DIR)/* drivers/$(GPU_DRIVER)/* tests/*.inc) $(NET_DEPS) build/manifest.inc build/ga102_blobs.inc build/nasm.flags
