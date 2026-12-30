@@ -3121,10 +3121,12 @@ KERNEL %1
     S_SHL_I             R23, R22, 2, CTRL_ALU(1)
     S_LDS               R26, R20, 0, CTRL_WR(0, 1)
     S_LDS               R27, R23, 0, CTRL_WR(1, 4), PRED_P4
-    ; scale base = R6 + kvwidth + (kh*hdim >> 4)  (64-bit pointer in R40:41)
-    S_IMAD_R            R37, R18, R12, RZ, CTRL_ALU(6)
-    S_SHF_R_U32_I       R37, R37, 4, CTRL_ALU(6)
-    S_IADD3_R           R37, R37, R17, RZ, CTRL_ALU(6)
+    ; scale base = code_base - head_elem + kvwidth + (head_elem >> 4)
+    ;   (code_base already includes head_elem = kh*hdim; 64-bit pointer in R40:41)
+    S_IMAD_R            R37, R18, R12, RZ, CTRL_ALU(6)     ; head_elem
+    S_SHF_R_U32_I       R38, R37, 4, CTRL_ALU(1)           ; head_elem >> 4
+    S_ISUB_R            R37, R37, R38, CTRL_ALU(6)         ; head_elem - head_elem/16
+    S_ISUB_R            R37, R17, R37, CTRL_ALU(6)         ; kvwidth - that
     S_IMAD_WIDE_U32_I   R40, R37, 1, R6, CTRL_ALU(6)
     KV_Q8_STORE         R6, R26, R27, R40
     FINISH
@@ -3221,9 +3223,11 @@ KERNEL %1
     S_IADD3_R           R6, R6, R20, RZ, CTRL_ALU(6)
     S_LDG_E             R26, R4, 0,   CTRL_WR(0, 1)
     S_LDG_E             R27, R4, 512, CTRL_WR(1, 4), PRED_P4
-    ; scale base = code base + kvwidth + (vh*hdim >> 4)  (64-bit pointer)
-    S_SHF_R_U32_I       R37, R20, 4, CTRL_WAIT(2, 6)
-    S_IADD3_R           R37, R37, R17, RZ, CTRL_ALU(6)
+    ; scale base = code_base - vh*hdim + kvwidth + (vh*hdim >> 4)  (64-bit pointer)
+    S_IMAD_R            R37, R18, R12, RZ, CTRL_WAIT(2, 6) ; head_elem = vh*hdim
+    S_SHF_R_U32_I       R38, R37, 4, CTRL_ALU(1)
+    S_ISUB_R            R37, R37, R38, CTRL_ALU(6)
+    S_ISUB_R            R37, R17, R37, CTRL_ALU(6)
     S_IMAD_WIDE_U32_I   R40, R37, 1, R6, CTRL_ALU(6)
     KV_Q8_STORE         R6, R26, R27, R40
     FINISH

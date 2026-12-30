@@ -133,6 +133,50 @@ class AttnGateQ8Test(unittest.TestCase):
     def test_attn_gate_256_stripes_q8(self):
         self._run("k_attn_gate_256_stripes_q8", 256, rows=40, last=39, stripes=8)
 
+    def test_attn_gate_256_q8_multihead(self):
+        # nkv=2 with GQA-8: exercises the per-KV-head offset arithmetic
+        rng = np.random.default_rng(93)
+        hdim, nhead, nkv, gqa_shift = 256, 8, 2, 2
+        kvwidth, qwidth = nkv * hdim, nhead * hdim
+        rows, last = 8, 5
+        q = rng.normal(0, 1, (1, qwidth)).astype(np.float32)
+        gate = rng.normal(0, 1, (1, qwidth)).astype(np.float32)
+        krows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        vrows = rng.normal(0, 1, (rows, kvwidth)).astype(np.float32)
+        kc, ks = q8_encode(krows)
+        vc, vs = q8_encode(vrows)
+        kbuf, vbuf = q8_pack(kc, ks), q8_pack(vc, vs)
+        kdeq, vdeq = q8_dequant(kc, ks), q8_dequant(vc, vs)
+
+        def run(name, kb, vb):
+            mem = sass_emu.Memory()
+            sq_va = mem.alloc(q.size * 4)
+            mem.put(sq_va, q)
+            kv_va = mem.alloc(len(kb))
+            mem.write(kv_va, kb)
+            vv_va = mem.alloc(len(vb))
+            mem.write(vv_va, vb)
+            sqkv_va = mem.alloc(2 * q.size * 4)
+            mem.put(sqkv_va, np.concatenate([q, gate], axis=1))
+            out_va = mem.alloc(q.size * 4)
+            mem.put(out_va, np.zeros(q.size, dtype=np.float32))
+            state_va = mem.alloc(16)
+            mem.put(state_va, np.array([0, last, 0, 0], dtype=np.uint32))
+            cbuf = bytearray(0x1000)
+            struct.pack_into("<QQQQQQ", cbuf, 0x160, sq_va, kv_va, vv_va, sqkv_va, out_va, state_va)
+            struct.pack_into("<I", cbuf, 0x190, nhead)
+            struct.pack_into("<I", cbuf, 0x194, nkv)
+            struct.pack_into("<I", cbuf, 0x198, gqa_shift)
+            struct.pack_into("<f", cbuf, 0x19c, 1.0 / 16.0)
+            self.kernels.launch(name, (nhead, 1, 1), 128, bytes(cbuf[0x160:0x1a0]),
+                                mem, shmem=0x1400, regs=64)
+            return mem.get(out_va, np.float32, q.size).reshape(1, qwidth)
+
+        a = run("k_attn_gate_256_half", kdeq.astype(np.float16).tobytes(), vdeq.astype(np.float16).tobytes())
+        b = run("k_attn_gate_256_q8", kbuf, vbuf)
+        self.assertGreater(float(np.max(np.abs(a))), 0.2)
+        np.testing.assert_allclose(b, a, rtol=2e-3, atol=2e-3)
+
 
 class Flash256Q8Test(unittest.TestCase):
     """k_flash256_q8 (16-query x 64-channel panel prefill) against numpy."""
@@ -410,9 +454,9 @@ class KvWriteQ8Test(unittest.TestCase):
             raise unittest.SkipTest(f"build {OBJ} first")
         cls.kernels = sass_emu.Kernels.from_object(OBJ, arch="SM86")
 
-    def _run(self, name, rope_dim, seed=71):
+    def _run(self, name, rope_dim, seed=71, nhead=1, nkv=1):
         rng = np.random.default_rng(seed)
-        hdim, nhead, nkv, B = 256, 1, 1, 1
+        hdim, B = 256, 1
         qwidth, kvwidth = nhead * hdim, nkv * hdim
         sqkv = rng.normal(0, 1, (B, 2 * qwidth)).astype(np.float32)
         sk = rng.normal(0, 1, (B, qwidth)).astype(np.float32)
@@ -464,20 +508,28 @@ class KvWriteQ8Test(unittest.TestCase):
         s = np.frombuffer(buf[kvwidth:stride], np.float16).astype(np.float32)
         return (c.reshape(kvwidth // 32, 32) * s[:, None]).reshape(-1)
 
-    def _check(self, rope_dim):
-        kf, vf, qf = self._run("k_qk_norm_rope_kv_half", rope_dim)
-        kq, vq, qq = self._run("k_qk_norm_rope_kv_q8", rope_dim)
-        Kf = np.frombuffer(kf[:512], np.float16).astype(np.float32)
-        Vf = np.frombuffer(vf[:512], np.float16).astype(np.float32)
+    def _check(self, rope_dim, nhead=1, nkv=1):
+        kvwidth = nkv * 256
+        kf, vf, qf = self._run("k_qk_norm_rope_kv_half", rope_dim, nhead=nhead, nkv=nkv)
+        kq, vq, qq = self._run("k_qk_norm_rope_kv_q8", rope_dim, nhead=nhead, nkv=nkv)
+        Kf = np.frombuffer(kf[:kvwidth * 2], np.float16).astype(np.float32)
+        Vf = np.frombuffer(vf[:kvwidth * 2], np.float16).astype(np.float32)
         np.testing.assert_array_equal(qq, qf)
-        np.testing.assert_allclose(self._deq(kq, 256), Kf, rtol=2e-2, atol=2e-2)
-        np.testing.assert_allclose(self._deq(vq, 256), Vf, rtol=2e-2, atol=2e-2)
+        np.testing.assert_allclose(self._deq(kq, kvwidth), Kf, rtol=2e-2, atol=2e-2)
+        np.testing.assert_allclose(self._deq(vq, kvwidth), Vf, rtol=2e-2, atol=2e-2)
 
     def test_write_q8_rope64(self):
         self._check(64)
 
     def test_write_q8_rope256(self):
         self._check(256)
+
+    def test_write_q8_multihead(self):
+        # Qwen4 shape: nkv=4 KV heads, GQA 8, partial RoPE
+        self._check(64, nhead=32, nkv=4)
+
+    def test_write_q8_multihead_rope128(self):
+        self._check(128, nhead=8, nkv=2)
 
 
 if __name__ == "__main__":
