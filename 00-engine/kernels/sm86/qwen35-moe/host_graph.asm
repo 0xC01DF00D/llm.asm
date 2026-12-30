@@ -17,6 +17,13 @@ extern k_flash256_qsa, k_flash256_qsa_sparse
 extern k_flash256_qsa_gqa8, k_flash256_qsa_sparse_gqa8
 %endif
 extern k_flash256_dec_gqa8, k_flash256_dec_gqa8_sparse
+; int8 KV (--kv-int8) attention kernels
+extern k_qk_norm_rope_kv_q8
+extern k_flash256_qsa_q8, k_flash256_qsa_sparse_q8
+extern k_flash256_qsa_gqa8_q8, k_flash256_qsa_sparse_gqa8_q8
+extern k_flash256_dec_gqa8_q8, k_flash256_dec_gqa8_sparse_q8
+extern k_flash256_q8
+extern k_attn_gate_128_q8, k_attn_gate_256_q8, k_attn_gate_256_stripes_q8, k_attn_gate_256_prefill_q8
 ; Pack prefill GEMM table entries (kernels.asm, pack_prefill_gemm_tab)
 %define PFE_LAYOUT  4
 %define PFE_KERNEL  8

@@ -176,6 +176,11 @@ bm_qwen35_entry:
     ; Default engine configuration (auto-sized FP16 KV up to 64K, IMMA Tensor Cores)
     mov byte [use_imma],1
     mov byte [kv_half],1
+%ifdef BM_KV_INT8
+    mov byte [kv_q8],1
+%else
+    mov byte [kv_q8],0
+%endif
     mov dword [device],0
     mov qword [max_seq],8192
     mov qword [gen_count],192
@@ -1109,6 +1114,7 @@ bm_tok_tr_close: resd 1
 first_id:       resd 1
 device:         resd 1
 kv_half:        resb 1
+kv_q8:          resb 1
 use_imma:       resb 1
 no_think:       resb 1
 raw_mode:       resb 1

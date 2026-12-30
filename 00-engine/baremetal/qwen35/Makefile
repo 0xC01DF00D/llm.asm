@@ -27,6 +27,9 @@ else ifneq ($(filter -DMTP_K=%,$(SASS_DEFINES)),)
 $(error MTP_K requires -DGSQ_MMQ in the EFI profile)
 endif
 
+# Optional int8 KV cache at boot (emit --kv-int8's kv_q8=1): SASS_DEFINES=-DBM_KV_INT8.
+ASM += $(filter -DBM_KV_INT8,$(SASS_DEFINES))
+
 .PHONY: all clean
 all: $(BUILD)/qwen35_bm.bin
 
