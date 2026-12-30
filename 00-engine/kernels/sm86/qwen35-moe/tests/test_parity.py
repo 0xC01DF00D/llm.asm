@@ -44,6 +44,33 @@ def check(executable, model, gpu, expected, expected_input=INPUT, options=(), re
     print(f"{model.name}: matched {len(inputs)} input and {len(output)} output IDs.")
 
 
+def run_tokens(executable, model, gpu, prompt, options, n):
+    cmd = [executable, "-m", str(model), "-p", prompt, "--gpu", str(gpu),
+           "--tokens", "-n", str(n), *options]
+    return list(map(int, subprocess.check_output(cmd, timeout=180).split()))
+
+
+def check_int8(executable, model, gpu, expected, options=(), prompt=PROMPT,
+               min_agree=0.9, min_prefix=4):
+    """--kv-int8 against the FP16 KV run of the same prompt.
+
+    int8 KV is lossy: the first tokens should agree with FP16 and the overall
+    top-1 agreement over a 16-token greedy continuation should stay high.
+    """
+    n = len(expected)
+    fp16 = run_tokens(executable, model, gpu, prompt, ("--kv-fp16", *options), n)
+    q8 = run_tokens(executable, model, gpu, prompt, ("--kv-int8", *options), n)
+    prefix = 0
+    for a, b in zip(fp16, q8):
+        if a != b:
+            break
+        prefix += 1
+    agree = sum(1 for a, b in zip(fp16, q8) if a == b) / n
+    print(f"{model.name}: --kv-int8 vs fp16: prefix {prefix}/{n}, agree {agree:.0%}")
+    assert prefix >= min_prefix, (fp16, q8)
+    assert agree >= min_agree, (fp16, q8)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable")
@@ -52,7 +79,16 @@ if __name__ == "__main__":
     parser.add_argument("--gpu", type=int, required=True)
     parser.add_argument("--reference", help="optional pinned llama.cpp test adapter")
     parser.add_argument("--kv-fp16", action="store_true")
+    parser.add_argument("--kv-int8", action="store_true",
+                        help="also run --kv-int8 and compare it against the FP16 KV run")
     cfg = parser.parse_args()
+    if cfg.kv_int8:
+        check_int8(cfg.executable, cfg.moe, cfg.gpu, MOE)
+        check_int8(cfg.executable, cfg.moe, cfg.gpu, MOE_NO_THINK,
+                   options=("--no-think",), prompt=PROMPT)
+        if cfg.dense is not None:
+            check_int8(cfg.executable, cfg.dense, cfg.gpu, DENSE)
+        raise SystemExit(0)
     mode = ("--kv-fp16",) if cfg.kv_fp16 else ("--kv-fp32",)
     check(cfg.executable, cfg.moe, cfg.gpu, MOE, options=mode, reference=cfg.reference)
     check(cfg.executable, cfg.moe, cfg.gpu, MOE_NO_THINK,
