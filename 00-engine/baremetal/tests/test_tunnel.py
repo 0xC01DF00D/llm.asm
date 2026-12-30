@@ -32,7 +32,9 @@ SYM_NAMES = ["quic_init", "quic_build_initial", "quic_process_packet",
              "quic_build_handshake", "quic_build_1rtt",
              "quic_capnp_register_call", "quic_append_crypto_tx",
              "tls13_build_fin_crypto", "quic_off", "tls13_off",
-             "p384_keygen", "p384_ecdh"]
+             "p384_keygen", "p384_ecdh", "tunnel_token_parse",
+             "tunnel_b64_decode", "quic_build_connect_response",
+             "quic_service_data_stream"]
 
 CODE_BASE = 0x100000
 STACK_BASE = 0x2000000
@@ -208,12 +210,21 @@ def main():
           f"stream_rx={srx_len()}B")
 
     # ---- registerConnection (dummy credentials) ----
-    acct = vm.buf(b"faketag1234567890abcdef")
-    sec = vm.buf(bytes(range(32)))
-    tid = vm.buf(bytes(range(0x11, 0x21)))
+    # TUNNEL_CREDS layout: acct[64] acct_len@64 secret[64] secret_len@136
+    #                      tid[16]@144 ep[128]@160 ep_len@288
+    acct_b = b"faketag1234567890abcdef"
+    sec_b = bytes(range(32))
+    tid_b = bytes(range(0x11, 0x21))
+    creds = bytearray(296)
+    creds[0:len(acct_b)] = acct_b
+    struct.pack_into("<Q", creds, 64, len(acct_b))
+    creds[72:72 + len(sec_b)] = sec_b
+    struct.pack_into("<Q", creds, 136, len(sec_b))
+    creds[144:160] = tid_b
+    creds_addr = vm.buf(bytes(creds))
     callbuf = vm.scratch
     vm.scratch += 0x1000
-    cn = vm.call("quic_capnp_register_call", callbuf, acct, 24, sec, tid, 0)
+    cn = vm.call("quic_capnp_register_call", callbuf, creds_addr, 0)
     check("build registerConnection Call", cn > 200, f"{cn}B")
     cbuf = vm.buf(vm.rd(callbuf, cn))
     n = vm.call("quic_build_1rtt", quic_ctx, out, 2048, cbuf, cn, 0)

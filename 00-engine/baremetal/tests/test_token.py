@@ -28,10 +28,12 @@ STACK_BASE = 0x2000000
 SCRATCH_BASE = 0x4000000
 RET_SENTINEL = STACK_BASE + 0x90000
 
-ACCT_LEN_OFF = 72
-TID_OFF = 112
-EP_OFF = 128
-EP_LEN_OFF = 256
+ACCT_LEN_OFF = 64
+SECRET_OFF = 72
+SECRET_LEN_OFF = 136
+TID_OFF = 144
+EP_OFF = 160
+EP_LEN_OFF = 288
 
 
 class Vm:
@@ -120,13 +122,13 @@ def main():
                "t": tid, "e": endpoint}
     token = base64.b64encode(json.dumps(tok_obj).encode()).decode()
     tin = vm.buf(token.encode())
-    creds = vm.buf(b"\x00" * 264)
+    creds = vm.buf(b"\x00" * 296)
     rc = vm.call("tunnel_token_parse", tin, len(token), creds)
-    c = vm.rd(creds, 264)
+    c = vm.rd(creds, 296)
     a_len = struct.unpack_from("<Q", c, ACCT_LEN_OFF)[0]
     e_len = struct.unpack_from("<Q", c, EP_LEN_OFF)[0]
     ok = (rc == 1 and c[0:a_len].decode() == acct and
-          c[80:112] == secret and
+          c[SECRET_OFF:SECRET_OFF + len(secret)] == secret and
           c[TID_OFF:TID_OFF + 16] == bytes.fromhex(tid.replace("-", "")) and
           c[EP_OFF:EP_OFF + e_len].decode() == endpoint)
     check("tunnel_token_parse", ok)
@@ -135,7 +137,7 @@ def main():
     tok2 = {"a": acct, "s": base64.b64encode(secret).decode(), "t": tid}
     token2 = base64.b64encode(json.dumps(tok2).encode()).decode()
     tin2 = vm.buf(token2.encode())
-    creds2 = vm.buf(b"\x00" * 264)
+    creds2 = vm.buf(b"\x00" * 296)
     rc = vm.call("tunnel_token_parse", tin2, len(token2), creds2)
     check("tunnel_token_parse (no endpoint)", rc == 1)
 

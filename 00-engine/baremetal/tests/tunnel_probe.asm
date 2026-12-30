@@ -29,4 +29,6 @@ tunnel_symtab:
     dq quic_build_1rtt, quic_capnp_register_call, quic_append_crypto_tx
     dq tls13_build_fin_crypto, quic_off, tls13_off
     dq p384_keygen, p384_ecdh
+    dq tunnel_token_parse, tunnel_b64_decode
+    dq quic_build_connect_response, quic_service_data_stream
 tunnel_symtab_end:

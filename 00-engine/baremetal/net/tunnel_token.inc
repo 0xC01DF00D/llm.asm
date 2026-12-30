@@ -23,13 +23,19 @@
 %ifndef TUNNEL_TOKEN
 %define TUNNEL_TOKEN
 
+; Credentials layout (TUNNEL_CREDS):
+;   +0    accountTag   (64 bytes)   +64   accountTag len (qword)
+;   +72   tunnelSecret (64 bytes)   +136  tunnelSecret len (qword)
+;   +144  tunnelId     (16 bytes binary UUID)
+;   +160  endpoint     (128 bytes)  +288  endpoint len (qword)
 TUNNEL_ACCT_OFF   equ 0
-TUNNEL_ACCT_LEN   equ 72
-TUNNEL_SECRET_OFF equ 80
-TUNNEL_TID_OFF    equ 112
-TUNNEL_EP_OFF     equ 128
-TUNNEL_EP_LEN     equ 256
-TUNNEL_CREDS_SIZE equ 264
+TUNNEL_ACCT_LEN   equ 64
+TUNNEL_SECRET_OFF equ 72
+TUNNEL_SECRET_LEN equ 136
+TUNNEL_TID_OFF    equ 144
+TUNNEL_EP_OFF     equ 160
+TUNNEL_EP_LEN     equ 288
+TUNNEL_CREDS_SIZE equ 296
 
 ; ---------------------------------------------------------------------------
 ; tunnel_b64_val: al = char -> eax = 0..63, or -1 invalid
@@ -396,14 +402,15 @@ tunnel_token_parse:
     call tunnel_json_str
     test rax,rax
     jz .fail
-    ; decode base64 secret into creds+80
+    ; decode base64 secret into creds+TUNNEL_SECRET_OFF
     lea rdi,[rsp+1024]
     mov rsi,rax
     lea rdx,[r12+TUNNEL_SECRET_OFF]
-    mov ecx,32
+    mov ecx,64
     call tunnel_b64_decode
     test rax,rax
     jz .fail
+    mov [r12+TUNNEL_SECRET_LEN],rax
     ; ---- "t": tunnelId UUID ----
     lea rdi,[rsp+0]
     mov rsi,r13
