@@ -38,12 +38,20 @@ def main():
     ap.add_argument("--token", required=True, help="per-boot Bearer token (32 hex)")
     ap.add_argument("--interval", type=float, default=2.0)
     ap.add_argument("--out", default="", help="append /debug JSON lines here")
+    ap.add_argument("--log-out", default="", help="append the /log text stream here")
     ap.add_argument("--no-debug", action="store_true", help="do not poll /debug")
     ap.add_argument("--no-log", action="store_true", help="do not poll /log")
     ap.add_argument("--quiet", action="store_true", help="only write --out / log text")
     a = ap.parse_args()
 
-    out = open(a.out, "a") if a.out else None
+    out = open(a.out, "a", buffering=1) if a.out else None
+    log_out = open(a.log_out, "a", buffering=1) if a.log_out else None
+
+    def emit_log(text):
+        if log_out:
+            log_out.write(text)
+        if not a.quiet:
+            print(text, end="", flush=True)
     last_seq = None
     last_dbg = None
     while True:
@@ -67,16 +75,16 @@ def main():
                 if seq is None:
                     seq = len(body)
                 if last_seq is None:
-                    print(body[-4096:], end="", flush=True)
+                    emit_log(body[-4096:])
                 else:
                     delta = seq - last_seq
                     if delta > 0:
                         if delta > len(body):
-                            print("\n[watch] log gap: %d chars (kept tail %d)\n"
-                                  % (delta, len(body)), end="", flush=True)
-                            print(body, end="", flush=True)
+                            emit_log("\n[watch] log gap: %d chars (kept tail %d)\n"
+                                     % (delta, len(body)))
+                            emit_log(body)
                         else:
-                            print(body[-delta:], end="", flush=True)
+                            emit_log(body[-delta:])
                 last_seq = seq
         except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError) as e:
             print("[watch] %s" % e, file=sys.stderr, flush=True)
