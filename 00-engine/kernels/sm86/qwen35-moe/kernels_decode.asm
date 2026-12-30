@@ -2944,9 +2944,18 @@ KERNEL %1
     S_LDG_E_64          R6, R34, 0, CTRL_WR(4, 4)
     S_NOP               CTRL_WAIT(16, 1)
 %endif
+%ifdef KV_Q8_KERNEL
+    ; q8: row stride = kvwidth + kvwidth>>4; offset = row*stride + kh*hdim
+    S_SHF_R_U32_I       R34, R17, 4, CTRL_ALU(1)
+    S_IADD3_R           R34, R17, R34, RZ, CTRL_ALU(6)
+    S_IMAD_R            R20, R20, R34, RZ, CTRL_ALU(6)
+    S_IMAD_R            R20, R18, R12, R20, CTRL_ALU(6)
+    S_IADD3_R           R6, R6, R20, RZ, CTRL_ALU(2)     ; out_head_ptr
+%else
     S_IMAD_R            R20, R20, R17, RZ, CTRL_ALU(6)  ; (start_pos+b)*kvwidth
     S_IMAD_R            R20, R18, R12, R20, CTRL_ALU(6) ; + kh * hdim
     S_IMAD_WIDE_U32_I   R6, R20, %2, R6, CTRL_ALU(2)     ; out_head_ptr
+%endif
 
 .qkr_norm_rope:
     ; Load elem tid (and tid+128 if hdim==256) from in_head_ptr & norm_w
@@ -3077,7 +3086,23 @@ KERNEL %1
     S_FFMA_R            R31, R28, R32, R31, CTRL_ALU(4) ; rot1 = v1*cos + v0*sin
 
 %if %2 == 2
+%ifdef KV_Q8_KERNEL
+    ; q8 KV store: elements beyond rope_dim keep the original (unrotated) value
+    S_ISETP_U32_R       CMP_GE, P0, R0, R13, CTRL_ALU(1)
+    S_IADD3_I           R22, R0, 128, RZ, CTRL_ALU(6)
+    S_ISETP_U32_R       CMP_GE, P1, R22, R13, CTRL_ALU(1)
+    S_SEL_R             R26, R26, R35, P0, CTRL_ALU(6)  ; lo = P0 ? orig : rot
+    S_SEL_R             R27, R27, R31, P1, CTRL_ALU(6)  ; hi = P1 ? orig : rot
+    ; scale base = R6 + kvwidth + (kh*hdim >> 4)
+    S_IMAD_R            R37, R18, R12, RZ, CTRL_ALU(1)
+    S_SHF_R_U32_I       R37, R37, 4, CTRL_ALU(6)
+    S_IADD3_R           R37, R37, R17, RZ, CTRL_ALU(6)
+    S_IADD3_R           R37, R6, R37, RZ, CTRL_ALU(6)
+    KV_Q8_STORE         R6, R26, R27, R37
+    FINISH
+%else
     S_BRA               .qkr_half_rot, PRED_NP3, CTRL_ALU(5)
+%endif
 %endif
     S_IMAD_WIDE_U32_I   R24, R0,  4, R6, CTRL_ALU(1)
     S_IMAD_WIDE_U32_I   R32, R22, 4, R6, CTRL_ALU(6)
