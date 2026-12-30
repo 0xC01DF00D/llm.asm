@@ -119,6 +119,10 @@ extern k_delta_gates_log_precompute,k_delta_chunk_prep,k_delta_chunk_state
 %define HM_INFERRING        80
 %define HM_THINK_ON         84
 %define HM_IS_35B           88
+%define HM_MTP_ROUNDS       96
+%define HM_MTP_ACC          104
+%define HM_MTP_READY        112
+%define HM_LOOKUP_ON        116
 
 ; hal/llm_ops.inc vtable & llm_info_t offsets
 %define LLM_OPS_RESET           0
@@ -191,7 +195,11 @@ bm_qwen35_entry:
     mov byte [mtp_lookup_on],1
 %endif
     mov dword [device],0
+%ifdef BM_MAX_SEQ
+    mov qword [max_seq],BM_MAX_SEQ      ; explicit context (graph_init sizes the indexer for it)
+%else
     mov qword [max_seq],8192
+%endif
     mov qword [gen_count],192
     mov byte [no_think],1
     mov byte [raw_mode],0
@@ -248,6 +256,10 @@ bm_qwen35_entry:
 %endif
     call bm_extract_gguf_meta
 
+%ifdef BM_MAX_SEQ
+    mov rcx,[max_seq]
+    jmp .ctx_pick
+%endif
     ; Auto-size max_seq (64K -> 32K -> 16K -> 8K -> 4K -> 2K) to exact free VRAM!
     mov rax,[bm_env_ptr]
     mov rbx,[rax+ENV_VRAM_FREE]
@@ -270,13 +282,24 @@ bm_qwen35_entry:
     jbe .ctx_floor
     mov r8,rbx
     sub r8,rcx
-    ; bytes_per_token = (nlayer - nlinear + mtp_ready) * 2 (K+V) * kvwidth * 2 (FP16)
+    ; bytes_per_token = (nlayer - nlinear + mtp_ready) * 2 (K+V) * row bytes
+    ;   fp16 row = kvwidth*2, int8 (kv_q8) row = kvwidth + kvwidth/16
     mov rax,[nlayer]
     sub rax,[nlinear]
     movzx edx,byte [mtp_ready]
     add rax,rdx
-    shl rax,2
-    imul rax,[kvwidth]                  ; rax = bytes_per_tok (20-22 KiB on 35B!)
+    shl rax,1                           ; K + V planes
+    cmp byte [kv_q8],0
+    je .bpt_fp16
+    mov rdx,[kvwidth]
+    shr rdx,4
+    add rdx,[kvwidth]
+    imul rax,rdx
+    jmp .bpt_done
+.bpt_fp16:
+    shl rax,1                           ; 2 bytes/element
+    imul rax,[kvwidth]
+.bpt_done:
 %ifdef GSQ_MMQ
     mov ecx,8192                        ; leave room for QSA caches and MTP snapshots
 %else
@@ -294,9 +317,19 @@ bm_qwen35_entry:
     mov ecx,2048
 .ctx_pick:
     mov [max_seq],rcx
+    cmp byte [kv_q8],0
+    je .kvb_fp16
+    mov rdx,[kvwidth]
+    shr rdx,4
+    add rdx,[kvwidth]                   ; q8 row stride
+    mov rax,rcx
+    imul rax,rdx
+    jmp .kvb_done
+.kvb_fp16:
     mov rax,[kvwidth]
     imul rax,rcx
     shl rax,1                           ; FP16 KV bytes per K or V buffer
+.kvb_done:
     mov [kv_bytes],rax
 
     call tokenizer_init
@@ -782,6 +815,22 @@ bm_llm_get_info:
     mov [rdi+LLM_INFO_GQA_SHIFT],eax
     movzx eax,byte [attn_mode]
     mov [rdi+LLM_INFO_ATTN_MODE],eax
+    ; shared HUD metrics: MTP / prompt-lookup drafting counters (GET /debug)
+    mov rax,[bm_env_ptr]
+    test rax,rax
+    jz .no_hud
+    mov rcx,[rax+ENV_HUD_METRICS]
+    test rcx,rcx
+    jz .no_hud
+    mov rax,[mtp_draft_rounds]
+    mov [rcx+HM_MTP_ROUNDS],rax
+    mov rax,[mtp_draft_acc]
+    mov [rcx+HM_MTP_ACC],rax
+    movzx eax,byte [mtp_ready]
+    mov [rcx+HM_MTP_READY],eax
+    movzx eax,byte [mtp_lookup_on]
+    mov [rcx+HM_LOOKUP_ON],eax
+.no_hud:
     ret
 
 ; Record rdx token ids at rsi into sample_history[position..] (the sampler's

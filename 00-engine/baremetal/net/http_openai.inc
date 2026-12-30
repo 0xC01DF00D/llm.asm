@@ -3679,6 +3679,22 @@ http_try_handle:
     call http_send_simple
     jmp .finish_conn
 
+%ifndef HM_CTX_POS
+; Shared HUD metrics (ui/tui_hud.inc) - read by /debug
+%define HM_CTX_POS    0
+%define HM_CTX_MAX    8
+%define HM_CUR_TPS10  16
+%define HM_PEAK_TPS10 24
+%define HM_TOTAL_GEN  32
+%define HM_TURNS      40
+%define HM_WTS_MB     64
+%define HM_KV_MB      72
+%define HM_INFERRING  80
+%define HM_MTP_ROUNDS 96
+%define HM_MTP_ACC    104
+%define HM_MTP_READY  112
+%define HM_LOOKUP_ON  116
+%endif
 .chk_debug:
     ; GET /debug (token required): live engine + tunnel snapshot for tests
     mov rdi,[rsp+16]
@@ -3755,6 +3771,47 @@ http_try_handle:
     mov rax,[llm_info_cur+LLM_INFO_KV_MB]
     call http_buf_u64
 %endif
+    ; shared HUD metrics: throughput, counters, MTP / prompt-lookup drafting
+    lea rsi,[k_dbg_wts]
+    call http_buf_puts
+    mov rax,[q35_hud_metrics+HM_WTS_MB]
+    call http_buf_u64
+    lea rsi,[k_dbg_tps]
+    call http_buf_puts
+    mov rax,[q35_hud_metrics+HM_CUR_TPS10]
+    call http_buf_fixed1
+    lea rsi,[k_dbg_peaktps]
+    call http_buf_puts
+    mov rax,[q35_hud_metrics+HM_PEAK_TPS10]
+    call http_buf_fixed1
+    lea rsi,[k_dbg_gen]
+    call http_buf_puts
+    mov rax,[q35_hud_metrics+HM_TOTAL_GEN]
+    call http_buf_u64
+    lea rsi,[k_dbg_turns]
+    call http_buf_puts
+    mov rax,[q35_hud_metrics+HM_TURNS]
+    call http_buf_u64
+    lea rsi,[k_dbg_inf]
+    call http_buf_puts
+    mov eax,[q35_hud_metrics+HM_INFERRING]
+    call http_buf_u64
+    lea rsi,[k_dbg_mtp]
+    call http_buf_puts
+    mov eax,[q35_hud_metrics+HM_MTP_READY]
+    call http_buf_u64
+    lea rsi,[k_dbg_lookup]
+    call http_buf_puts
+    mov eax,[q35_hud_metrics+HM_LOOKUP_ON]
+    call http_buf_u64
+    lea rsi,[k_dbg_rounds]
+    call http_buf_puts
+    mov rax,[q35_hud_metrics+HM_MTP_ROUNDS]
+    call http_buf_u64
+    lea rsi,[k_dbg_acc]
+    call http_buf_puts
+    mov rax,[q35_hud_metrics+HM_MTP_ACC]
+    call http_buf_u64
 %ifdef TBM_NCONN
     lea rsi,[k_dbg_tun]
     call http_buf_puts

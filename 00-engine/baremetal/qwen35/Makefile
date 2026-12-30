@@ -28,7 +28,8 @@ $(error MTP_K requires -DGSQ_MMQ in the EFI profile)
 endif
 
 # Optional int8 KV cache at boot (emit --kv-int8's kv_q8=1): SASS_DEFINES=-DBM_KV_INT8.
-ASM += $(filter -DBM_KV_INT8,$(SASS_DEFINES))
+# Explicit context size: -DBM_MAX_SEQ=N.  Prompt-lookup drafts: -DBM_LOOKUP_DRAFTS.
+ASM += $(filter -DBM_KV_INT8 -DBM_LOOKUP_DRAFTS -DBM_MAX_SEQ=%,$(SASS_DEFINES))
 
 .PHONY: all clean
 all: $(BUILD)/qwen35_bm.bin

@@ -206,6 +206,16 @@ k_dbg_nkv:       db ',"nkv":',0
 k_dbg_gqa:       db ',"gqa":',0
 k_dbg_attnm:     db ',"attn":',0
 k_dbg_kvmb:      db ',"kv_mb":',0
+k_dbg_wts:       db ',"wts_mb":',0
+k_dbg_tps:       db ',"tps":',0
+k_dbg_peaktps:   db ',"peak_tps":',0
+k_dbg_gen:       db ',"gen":',0
+k_dbg_turns:     db ',"turns":',0
+k_dbg_inf:       db ',"inf":',0
+k_dbg_mtp:       db ',"mtp":',0
+k_dbg_lookup:    db ',"lookup":',0
+k_dbg_rounds:    db ',"rounds":',0
+k_dbg_acc:       db ',"acc":',0
 k_dbg_tun:       db ',"tun":[',0
 k_dbg_comma:     db ',',0
 k_dbg_end_tun:   db ']}',0

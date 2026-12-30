@@ -34,6 +34,10 @@
 %define HM_INFERRING        80
 %define HM_THINK_ON         84
 %define HM_IS_35B           88
+%define HM_MTP_ROUNDS       96
+%define HM_MTP_ACC          104
+%define HM_MTP_READY        112
+%define HM_LOOKUP_ON        116
 
 ; ----------------------------------------------------------------------------
 ; fb_rect(edi=x, esi=y, edx=w, ecx=h, r8d=color) - screen-clamped filled rect
