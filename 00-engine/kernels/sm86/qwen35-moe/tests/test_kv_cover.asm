@@ -11,6 +11,7 @@ kv_span: dq 3*1048576+4096
 kv_backed: dq 0
 kvwidth: dq 1024
 kv_half: db 1
+kv_q8: db 0
 nlayer: dq 3
 state_ptrs: dq 0x1000000,0x2000000,0,0,0x3000000,0x4000000
 section .bss

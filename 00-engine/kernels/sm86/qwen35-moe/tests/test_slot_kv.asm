@@ -5,6 +5,7 @@
 section .data
 kv_span: dq 2<<20
 kv_half: db 1
+kv_q8: db 0
 kvwidth: dq 1024
 nlayer: dq 1
 section .rodata
