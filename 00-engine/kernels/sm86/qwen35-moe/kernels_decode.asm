@@ -3330,9 +3330,9 @@ KERNEL %1
     ; kv_tok_bytes = nkv * hdim * 4, kv_step_bytes = 4 * kv_tok_bytes
 %ifdef KV_Q8_KERNEL
     ; q8 row: kvwidth codes + kvwidth/32 fp16 scales -> stride = kvwidth + kvwidth>>4
-    S_IMAD_I            R52, R10, %2, RZ, CTRL_ALU(6)   ; kvwidth
-    S_SHF_R_U32_I       R14, R52, 4, CTRL_ALU(1)        ; kvwidth >> 4
-    S_IADD3_R           R10, R52, R14, RZ, CTRL_ALU(6)  ; stride (kv_tok_bytes)
+    S_IMAD_I            R50, R10, %2, RZ, CTRL_ALU(6)   ; kvwidth
+    S_SHF_R_U32_I       R14, R50, 4, CTRL_ALU(1)        ; kvwidth >> 4
+    S_IADD3_R           R10, R50, R14, RZ, CTRL_ALU(6)  ; stride (kv_tok_bytes)
     S_SHL_I             R14, R10, 2, CTRL_ALU(1)        ; 4 * stride (warp step)
 %else
     S_IMAD_I            R10, R10, (%2 * %3), RZ, CTRL_ALU(6)
@@ -3369,12 +3369,12 @@ KERNEL %1
     S_IMAD_I            R18, R18, %2, RZ, CTRL_ALU(6)
     S_IMAD_I            R18, R0, 4, R18, CTRL_ALU(6)
 %ifdef KV_Q8_KERNEL
-    ; R52 = scale byte delta from the code pointer:
+    ; R49 = scale byte delta from the code pointer:
     ;   kvwidth - elem + (elem >> 5) * 2
-    S_SHF_R_U32_I       R53, R18, 5, CTRL_ALU(1)
-    S_SHL_I             R53, R53, 1, CTRL_ALU(6)
-    S_ISUB_R            R52, R52, R18, CTRL_ALU(6)
-    S_IADD3_R           R52, R52, R53, RZ, CTRL_ALU(6)
+    S_SHF_R_U32_I       R51, R18, 5, CTRL_ALU(1)
+    S_SHL_I             R51, R51, 1, CTRL_ALU(6)
+    S_ISUB_R            R49, R50, R18, CTRL_ALU(6)
+    S_IADD3_R           R49, R49, R51, RZ, CTRL_ALU(6)
 %else
     S_SHL_I             R18, R18, (%3 / 2), CTRL_ALU(6)
 %endif
@@ -3409,19 +3409,19 @@ KERNEL %1
 %endif
 %ifdef KV_Q8_KERNEL
     ; q8: 4 int8 codes per 32-bit load + one fp16 group scale per 128-element chunk
-    S_IMAD_WIDE_U32_I   R61, R52, 1, R4, CTRL_ALU(1)    ; K scale base (lo chunk)
-    S_LDG_E             R57, R4, 0, CTRL_WR_RD_WAIT(1, 0, 0, 1)
-    S_LDG_E_U16         R53, R61, 0, CTRL_WR_RD_WAIT(1, 0, 0, 1)
+    S_IMAD_WIDE_U32_I   R52, R49, 1, R4, CTRL_ALU(1)    ; K scale base (52:53)
+    S_IMAD_WIDE_U32_I   R54, R49, 1, R6, CTRL_ALU(1)    ; V scale base (54:55)
+    S_LDG_E             R60, R4, 0, CTRL_WR_RD_WAIT(1, 0, 0, 1)
+    S_LDG_E_U16         R56, R52, 0, CTRL_WR_RD_WAIT(1, 0, 0, 1)
 %if %2 == 256
-    S_LDG_E             R58, R4, 128, CTRL_WR_RD_WAIT(1, 0, 0, 1)
-    S_LDG_E_U16         R54, R61, 8, CTRL_WR_RD_WAIT(1, 0, 0, 1)
+    S_LDG_E             R61, R4, 128, CTRL_WR_RD_WAIT(1, 0, 0, 1)
+    S_LDG_E_U16         R57, R52, 8, CTRL_WR_RD_WAIT(1, 0, 0, 1)
 %endif
-    S_IMAD_WIDE_U32_I   R63, R52, 1, R6, CTRL_ALU(1)    ; V scale base
-    S_LDG_E             R59, R6, 0, CTRL_WR_RD_WAIT(2, 0, 0, 1)
-    S_LDG_E_U16         R55, R63, 0, CTRL_WR_RD_WAIT(2, 0, 0, 1)
+    S_LDG_E             R62, R6, 0, CTRL_WR_RD_WAIT(2, 0, 0, 1)
+    S_LDG_E_U16         R58, R54, 0, CTRL_WR_RD_WAIT(2, 0, 0, 1)
 %if %2 == 256
-    S_LDG_E             R60, R6, 128, CTRL_WR_RD_WAIT(2, 0, 0, 1)
-    S_LDG_E_U16         R56, R63, 8, CTRL_WR_RD_WAIT(2, 0, 0, 1)
+    S_LDG_E             R63, R6, 128, CTRL_WR_RD_WAIT(2, 0, 0, 1)
+    S_LDG_E_U16         R59, R54, 8, CTRL_WR_RD_WAIT(2, 0, 0, 1)
 %endif
 %else
     KV_LOAD4            R16, R4, 0, CTRL_WR_RD_WAIT(1, 0, 0, 1), %3
@@ -3441,70 +3441,70 @@ KERNEL %1
 
 %ifdef KV_Q8_KERNEL
     ; K dequant (bar 1 = mask 2): 4 sign-extended int8 * fp16 scale -> fp32
-    S_F16_TO_F32_H0     R53, R53, CTRL_WAIT(2, 1)
+    S_F16_TO_F32_H0     R56, R56, CTRL_WAIT(2, 1)
 %if %2 == 256
-    S_F16_TO_F32_H0     R54, R54, CTRL_ALU(1)
+    S_F16_TO_F32_H0     R57, R57, CTRL_ALU(1)
 %endif
-    S_PRMT_I            R16, R57, 0x8880, RZ, CTRL_ALU(1)
-    S_PRMT_I            R17, R57, 0x9991, RZ, CTRL_ALU(1)
-    S_PRMT_I            R18, R57, 0xaaa2, RZ, CTRL_ALU(1)
-    S_PRMT_I            R19, R57, 0xbbb3, RZ, CTRL_ALU(1)
+    S_PRMT_I            R16, R60, 0x8880, RZ, CTRL_ALU(1)
+    S_PRMT_I            R17, R60, 0x9991, RZ, CTRL_ALU(1)
+    S_PRMT_I            R18, R60, 0xaaa2, RZ, CTRL_ALU(1)
+    S_PRMT_I            R19, R60, 0xbbb3, RZ, CTRL_ALU(1)
 %if %2 == 256
-    S_PRMT_I            R20, R58, 0x8880, RZ, CTRL_ALU(1)
-    S_PRMT_I            R21, R58, 0x9991, RZ, CTRL_ALU(1)
-    S_PRMT_I            R22, R58, 0xaaa2, RZ, CTRL_ALU(1)
-    S_PRMT_I            R23, R58, 0xbbb3, RZ, CTRL_ALU(1)
+    S_PRMT_I            R20, R61, 0x8880, RZ, CTRL_ALU(1)
+    S_PRMT_I            R21, R61, 0x9991, RZ, CTRL_ALU(1)
+    S_PRMT_I            R22, R61, 0xaaa2, RZ, CTRL_ALU(1)
+    S_PRMT_I            R23, R61, 0xbbb3, RZ, CTRL_ALU(1)
 %endif
     S_I2F_S32           R16, R16, CTRL_ALU(1)
     S_I2F_S32           R17, R17, CTRL_ALU(1)
     S_I2F_S32           R18, R18, CTRL_ALU(1)
     S_I2F_S32           R19, R19, CTRL_ALU(1)
-    S_FMUL_R            R16, R16, R53, CTRL_ALU(1)
-    S_FMUL_R            R17, R17, R53, CTRL_ALU(1)
-    S_FMUL_R            R18, R18, R53, CTRL_ALU(1)
-    S_FMUL_R            R19, R19, R53, CTRL_ALU(1)
+    S_FMUL_R            R16, R16, R56, CTRL_ALU(1)
+    S_FMUL_R            R17, R17, R56, CTRL_ALU(1)
+    S_FMUL_R            R18, R18, R56, CTRL_ALU(1)
+    S_FMUL_R            R19, R19, R56, CTRL_ALU(1)
 %if %2 == 256
     S_I2F_S32           R20, R20, CTRL_ALU(1)
     S_I2F_S32           R21, R21, CTRL_ALU(1)
     S_I2F_S32           R22, R22, CTRL_ALU(1)
     S_I2F_S32           R23, R23, CTRL_ALU(1)
-    S_FMUL_R            R20, R20, R54, CTRL_ALU(1)
-    S_FMUL_R            R21, R21, R54, CTRL_ALU(1)
-    S_FMUL_R            R22, R22, R54, CTRL_ALU(1)
-    S_FMUL_R            R23, R23, R54, CTRL_ALU(4)
+    S_FMUL_R            R20, R20, R57, CTRL_ALU(1)
+    S_FMUL_R            R21, R21, R57, CTRL_ALU(1)
+    S_FMUL_R            R22, R22, R57, CTRL_ALU(1)
+    S_FMUL_R            R23, R23, R57, CTRL_ALU(4)
 %endif
     ; V dequant (bar 2 = mask 4)
-    S_F16_TO_F32_H0     R55, R55, CTRL_WAIT(4, 1)
+    S_F16_TO_F32_H0     R58, R58, CTRL_WAIT(4, 1)
 %if %2 == 256
-    S_F16_TO_F32_H0     R56, R56, CTRL_ALU(1)
+    S_F16_TO_F32_H0     R59, R59, CTRL_ALU(1)
 %endif
-    S_PRMT_I            R24, R59, 0x8880, RZ, CTRL_ALU(1)
-    S_PRMT_I            R25, R59, 0x9991, RZ, CTRL_ALU(1)
-    S_PRMT_I            R26, R59, 0xaaa2, RZ, CTRL_ALU(1)
-    S_PRMT_I            R27, R59, 0xbbb3, RZ, CTRL_ALU(1)
+    S_PRMT_I            R24, R62, 0x8880, RZ, CTRL_ALU(1)
+    S_PRMT_I            R25, R62, 0x9991, RZ, CTRL_ALU(1)
+    S_PRMT_I            R26, R62, 0xaaa2, RZ, CTRL_ALU(1)
+    S_PRMT_I            R27, R62, 0xbbb3, RZ, CTRL_ALU(1)
 %if %2 == 256
-    S_PRMT_I            R28, R60, 0x8880, RZ, CTRL_ALU(1)
-    S_PRMT_I            R29, R60, 0x9991, RZ, CTRL_ALU(1)
-    S_PRMT_I            R30, R60, 0xaaa2, RZ, CTRL_ALU(1)
-    S_PRMT_I            R31, R60, 0xbbb3, RZ, CTRL_ALU(1)
+    S_PRMT_I            R28, R63, 0x8880, RZ, CTRL_ALU(1)
+    S_PRMT_I            R29, R63, 0x9991, RZ, CTRL_ALU(1)
+    S_PRMT_I            R30, R63, 0xaaa2, RZ, CTRL_ALU(1)
+    S_PRMT_I            R31, R63, 0xbbb3, RZ, CTRL_ALU(1)
 %endif
     S_I2F_S32           R24, R24, CTRL_ALU(1)
     S_I2F_S32           R25, R25, CTRL_ALU(1)
     S_I2F_S32           R26, R26, CTRL_ALU(1)
     S_I2F_S32           R27, R27, CTRL_ALU(1)
-    S_FMUL_R            R24, R24, R55, CTRL_ALU(1)
-    S_FMUL_R            R25, R25, R55, CTRL_ALU(1)
-    S_FMUL_R            R26, R26, R55, CTRL_ALU(1)
-    S_FMUL_R            R27, R27, R55, CTRL_ALU(1)
+    S_FMUL_R            R24, R24, R58, CTRL_ALU(1)
+    S_FMUL_R            R25, R25, R58, CTRL_ALU(1)
+    S_FMUL_R            R26, R26, R58, CTRL_ALU(1)
+    S_FMUL_R            R27, R27, R58, CTRL_ALU(1)
 %if %2 == 256
     S_I2F_S32           R28, R28, CTRL_ALU(1)
     S_I2F_S32           R29, R29, CTRL_ALU(1)
     S_I2F_S32           R30, R30, CTRL_ALU(1)
     S_I2F_S32           R31, R31, CTRL_ALU(1)
-    S_FMUL_R            R28, R28, R56, CTRL_ALU(1)
-    S_FMUL_R            R29, R29, R56, CTRL_ALU(1)
-    S_FMUL_R            R30, R30, R56, CTRL_ALU(1)
-    S_FMUL_R            R31, R31, R56, CTRL_ALU(1)
+    S_FMUL_R            R28, R28, R59, CTRL_ALU(1)
+    S_FMUL_R            R29, R29, R59, CTRL_ALU(1)
+    S_FMUL_R            R30, R30, R59, CTRL_ALU(1)
+    S_FMUL_R            R31, R31, R59, CTRL_ALU(1)
 %endif
 %else
 %if %3 == 2

@@ -369,14 +369,14 @@ KERNEL %1
 %ifdef KV_Q8_KERNEL
     %assign _k 0
     %rep 4
-        S_IMAD_WIDE_U32_I 195, 193, 1, R14, CTRL_ALU(1)  ; row A scale base
-        S_IMAD_WIDE_U32_I 197, 193, 1, R16, CTRL_ALU(1)  ; row B scale base
+        S_IMAD_WIDE_U32_I 196, 193, 1, R14, CTRL_ALU(1)    ; row A scale base (196:197)
+        S_IMAD_WIDE_U32_I 198, 193, 1, R16, CTRL_ALU(1)    ; row B scale base (198:199)
         %assign _ga ((_k >> 1))
         %assign _gb ((_k >> 1) + 1)
-        S_LDG_E_U16 199, 195, (_ga*2), CTRL_WR(0, 1)
-        S_LDG_E_U16 201, 197, (_ga*2), CTRL_WR(0, 1)
-        S_LDG_E_U16 200, 195, (_gb*2), CTRL_WR(2, 1)
-        S_LDG_E_U16 202, 197, (_gb*2), CTRL_WR(2, 1)
+        S_LDG_E_U16 200, 196, (_ga*2), CTRL_WR(0, 1)
+        S_LDG_E_U16 202, 198, (_ga*2), CTRL_WR(0, 1)
+        S_LDG_E_U16 201, 196, (_gb*2), CTRL_WR(2, 1)
+        S_LDG_E_U16 203, 198, (_gb*2), CTRL_WR(2, 1)
         %assign _i 0
         %rep 4
             %assign _j (_k+_i)
@@ -388,39 +388,39 @@ KERNEL %1
         %endrep
         %assign _i 0
         %rep 4
-            %assign _sa (199 + (_i >= 2))
-            %assign _sb (201 + (_i >= 2))
+            %assign _sa (200 + (_i >= 2))
+            %assign _sb (202 + (_i >= 2))
             %assign _d (64 + 4*_i)
-            S_F16_TO_F32_H0 203, _sa, CTRL_WAIT((1 << _i), 1)
-            S_F16_TO_F32_H0 204, _sb, CTRL_ALU(1)
-            S_PRMT_I 205, _d, 0x8880, RZ, CTRL_ALU(1)
-            S_PRMT_I 206, _d, 0x9991, RZ, CTRL_ALU(1)
-            S_I2F_S32 205, 205, CTRL_ALU(1)
+            S_F16_TO_F32_H0 204, _sa, CTRL_WAIT((1 << _i), 1)
+            S_F16_TO_F32_H0 205, _sb, CTRL_ALU(1)
+            S_PRMT_I 206, _d, 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 207, _d, 0x9991, RZ, CTRL_ALU(1)
             S_I2F_S32 206, 206, CTRL_ALU(1)
-            S_FMUL_R 205, 205, 203, CTRL_ALU(1)
-            S_FMUL_R 206, 206, 203, CTRL_ALU(1)
-            S_F32_TO_F16_PACK _d, 206, 205, CTRL_ALU(1)
-            S_PRMT_I 205, (_d+1), 0x8880, RZ, CTRL_ALU(1)
-            S_PRMT_I 206, (_d+1), 0x9991, RZ, CTRL_ALU(1)
-            S_I2F_S32 205, 205, CTRL_ALU(1)
-            S_I2F_S32 206, 206, CTRL_ALU(1)
-            S_FMUL_R 205, 205, 203, CTRL_ALU(1)
-            S_FMUL_R 206, 206, 203, CTRL_ALU(1)
-            S_F32_TO_F16_PACK (_d+1), 206, 205, CTRL_ALU(1)
-            S_PRMT_I 205, (_d+2), 0x8880, RZ, CTRL_ALU(1)
-            S_PRMT_I 206, (_d+2), 0x9991, RZ, CTRL_ALU(1)
-            S_I2F_S32 205, 205, CTRL_ALU(1)
-            S_I2F_S32 206, 206, CTRL_ALU(1)
-            S_FMUL_R 205, 205, 204, CTRL_ALU(1)
+            S_I2F_S32 207, 207, CTRL_ALU(1)
             S_FMUL_R 206, 206, 204, CTRL_ALU(1)
-            S_F32_TO_F16_PACK (_d+2), 206, 205, CTRL_ALU(1)
-            S_PRMT_I 205, (_d+3), 0x8880, RZ, CTRL_ALU(1)
-            S_PRMT_I 206, (_d+3), 0x9991, RZ, CTRL_ALU(1)
-            S_I2F_S32 205, 205, CTRL_ALU(1)
+            S_FMUL_R 207, 207, 204, CTRL_ALU(1)
+            S_F32_TO_F16_PACK _d, 207, 206, CTRL_ALU(1)
+            S_PRMT_I 206, (_d+1), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 207, (_d+1), 0x9991, RZ, CTRL_ALU(1)
             S_I2F_S32 206, 206, CTRL_ALU(1)
-            S_FMUL_R 205, 205, 204, CTRL_ALU(1)
-            S_FMUL_R 206, 206, 204, CTRL_ALU(4)
-            S_F32_TO_F16_PACK (_d+3), 206, 205, CTRL_ALU(4)
+            S_I2F_S32 207, 207, CTRL_ALU(1)
+            S_FMUL_R 206, 206, 204, CTRL_ALU(1)
+            S_FMUL_R 207, 207, 204, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (_d+1), 207, 206, CTRL_ALU(1)
+            S_PRMT_I 206, (_d+2), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 207, (_d+2), 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 206, 206, CTRL_ALU(1)
+            S_I2F_S32 207, 207, CTRL_ALU(1)
+            S_FMUL_R 206, 206, 205, CTRL_ALU(1)
+            S_FMUL_R 207, 207, 205, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (_d+2), 207, 206, CTRL_ALU(1)
+            S_PRMT_I 206, (_d+3), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 207, (_d+3), 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 206, 206, CTRL_ALU(1)
+            S_I2F_S32 207, 207, CTRL_ALU(1)
+            S_FMUL_R 206, 206, 205, CTRL_ALU(1)
+            S_FMUL_R 207, 207, 205, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (_d+3), 207, 206, CTRL_ALU(1)
             S_HMMA_16816_F32 R48, (96+4*(_k+_i)), _d, R48, CTRL_ALU(4)
             S_HMMA_16816_F32 R52, (96+4*(_k+_i)), (_d+2), R52, CTRL_ALU(4)
             %assign _i _i+1
@@ -759,8 +759,13 @@ FLASH256 k_flash256_q8
 %ifdef Q4_BLOCKS
     QSA_BLOCK_ADDR R14, R14, 208, 218, 202, PRED_NP4
 %else
+ %ifdef KV_Q8_KERNEL
+    S_IMAD_R R14, R14, 224, RZ, CTRL_ALU(6)
+    S_IMAD_WIDE_U32_I R14, R14, 1, 208, CTRL_ALU(6)
+ %else
     S_IMAD_R R14, R14, R7, RZ, CTRL_ALU(6)
     S_IMAD_WIDE_U32_I R14, R14, 2, 208, CTRL_ALU(6)
+ %endif
 %endif
     S_IADD3_I 201, 201, 8, RZ, CTRL_ALU(6)
     %if %2 == 0
@@ -771,8 +776,13 @@ FLASH256 k_flash256_q8
 %ifdef Q4_BLOCKS
     QSA_BLOCK_ADDR R16, R16, 208, 218, 202, PRED_NP5
 %else
+ %ifdef KV_Q8_KERNEL
+    S_IMAD_R R16, R16, 224, RZ, CTRL_ALU(6)
+    S_IMAD_WIDE_U32_I R16, R16, 1, 208, CTRL_ALU(6)
+ %else
     S_IMAD_R R16, R16, R7, RZ, CTRL_ALU(6)
     S_IMAD_WIDE_U32_I R16, R16, 2, 208, CTRL_ALU(6)
+ %endif
 %endif
     %assign _i 0
     %rep 8
@@ -781,6 +791,68 @@ FLASH256 k_flash256_q8
     %endrep
     %assign _k 0
     %rep 4
+%ifdef KV_Q8_KERNEL
+        S_IMAD_WIDE_U32_I 228, 225, 1, R14, CTRL_ALU(1)  ; row A scale base (228:229)
+        S_IMAD_WIDE_U32_I 230, 225, 1, R16, CTRL_ALU(1)  ; row B scale base (230:231)
+        %assign _ga ((_k >> 1))
+        %assign _gb ((_k >> 1) + 1)
+        S_MOV_I 232, 0, CTRL_ALU(1)
+        S_MOV_I 233, 0, CTRL_ALU(1)
+        S_MOV_I 234, 0, CTRL_ALU(1)
+        S_MOV_I 235, 0, CTRL_ALU(6)
+        S_LDG_E_U16 232, 228, (_ga*2), CTRL_WR(0, 1), PRED_P4
+        S_LDG_E_U16 234, 230, (_ga*2), CTRL_WR(0, 1), PRED_P5
+        S_LDG_E_U16 233, 228, (_gb*2), CTRL_WR(2, 1), PRED_P4
+        S_LDG_E_U16 235, 230, (_gb*2), CTRL_WR(2, 1), PRED_P5
+        %assign _i 0
+        %rep 4
+            %assign _j (_k+_i)
+            S_LDG_E_U16 (64+4*_i), R14, (_j*16),   CTRL_WR(_i, 1), PRED_P4
+            S_LDG_E_U16 (65+4*_i), R14, (_j*16+8), CTRL_WR(_i, 1), PRED_P4
+            S_LDG_E_U16 (66+4*_i), R16, (_j*16),   CTRL_WR(_i, 1), PRED_P5
+            S_LDG_E_U16 (67+4*_i), R16, (_j*16+8), CTRL_WR(_i, 1), PRED_P5
+            %assign _i _i+1
+        %endrep
+        %assign _i 0
+        %rep 4
+            %assign _sa (232 + (_i >= 2))
+            %assign _sb (234 + (_i >= 2))
+            %assign _d (64 + 4*_i)
+            S_F16_TO_F32_H0 236, _sa, CTRL_WAIT((1 << _i), 1)
+            S_F16_TO_F32_H0 237, _sb, CTRL_ALU(1)
+            S_PRMT_I 238, _d, 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 239, _d, 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 238, 238, CTRL_ALU(1)
+            S_I2F_S32 239, 239, CTRL_ALU(1)
+            S_FMUL_R 238, 238, 236, CTRL_ALU(1)
+            S_FMUL_R 239, 239, 236, CTRL_ALU(1)
+            S_F32_TO_F16_PACK _d, 239, 238, CTRL_ALU(1)
+            S_PRMT_I 238, (_d+1), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 239, (_d+1), 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 238, 238, CTRL_ALU(1)
+            S_I2F_S32 239, 239, CTRL_ALU(1)
+            S_FMUL_R 238, 238, 236, CTRL_ALU(1)
+            S_FMUL_R 239, 239, 236, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (_d+1), 239, 238, CTRL_ALU(1)
+            S_PRMT_I 238, (_d+2), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 239, (_d+2), 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 238, 238, CTRL_ALU(1)
+            S_I2F_S32 239, 239, CTRL_ALU(1)
+            S_FMUL_R 238, 238, 237, CTRL_ALU(1)
+            S_FMUL_R 239, 239, 237, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (_d+2), 239, 238, CTRL_ALU(1)
+            S_PRMT_I 238, (_d+3), 0x8880, RZ, CTRL_ALU(1)
+            S_PRMT_I 239, (_d+3), 0x9991, RZ, CTRL_ALU(1)
+            S_I2F_S32 238, 238, CTRL_ALU(1)
+            S_I2F_S32 239, 239, CTRL_ALU(1)
+            S_FMUL_R 238, 238, 237, CTRL_ALU(1)
+            S_FMUL_R 239, 239, 237, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (_d+3), 239, 238, CTRL_ALU(1)
+            S_HMMA_16816_F32 R48, (96+4*(_k+_i)), _d, R48, CTRL_ALU(4)
+            S_HMMA_16816_F32 R52, (96+4*(_k+_i)), (_d+2), R52, CTRL_ALU(4)
+            %assign _i _i+1
+        %endrep
+%else
         %assign _i 0
         %rep 4
             S_MOV_I (64+4*_i), 0, CTRL_ALU(1)
@@ -799,6 +871,7 @@ FLASH256 k_flash256_q8
             S_HMMA_16816_F32 R52, (96+4*(_k+_i)), (66+4*_i), R52, CTRL_ALU(4)
             %assign _i _i+1
         %endrep
+%endif
         %assign _k _k+4
     %endrep
     S_NOP CTRL_YLD(12)
@@ -826,16 +899,53 @@ FLASH256 k_flash256_q8
 %ifdef Q4_BLOCKS
         QSA_BLOCK_ADDR (80+2*_i), (80+2*_i), 210, 219, 202, PRED_NP4
 %else
+ %ifdef KV_Q8_KERNEL
+        S_IMAD_R (80+2*_i), (80+2*_i), 224, RZ, CTRL_ALU(6)
+        S_IMAD_WIDE_U32_I (80+2*_i), (80+2*_i), 1, 210, CTRL_ALU(6)
+ %else
         S_IMAD_R (80+2*_i), (80+2*_i), R7, RZ, CTRL_ALU(6)
         S_IMAD_WIDE_U32_I (80+2*_i), (80+2*_i), 2, 210, CTRL_ALU(6)
+ %endif
 %endif
         S_MOV_I (64+4*_i), 0, CTRL_ALU(1)
         S_MOV_I (65+4*_i), 0, CTRL_ALU(1)
         S_MOV_I (66+4*_i), 0, CTRL_ALU(1)
         S_MOV_I (67+4*_i), 0, CTRL_ALU(6)
+%ifdef KV_Q8_KERNEL
+        S_LDG_E_64 (228+2*_i), (80+2*_i), 0, CTRL_WR(_i, 1), PRED_P4
+        ; keep this row's validity for the scale load below (P4 is reused per row)
+        S_MOV_I (240+_i), 0, CTRL_ALU(1)
+        S_MOV_I (240+_i), 1, CTRL_ALU(1), PRED_P4
+%else
         S_LDG_E_128 (64+4*_i), (80+2*_i), 0, CTRL_WR(_i, 1), PRED_P4
+%endif
         %assign _i _i+1
     %endrep
+%ifdef KV_Q8_KERNEL
+    %assign _i 0
+    %rep 4
+        S_IMAD_WIDE_U32_I 236, 226, 1, (80+2*_i), CTRL_ALU(1)  ; scale ptr (236:237)
+        S_ISETP_U32_I CMP_NE, P4, (240+_i), 0, CTRL_YLD(13)
+        S_MOV_I 227, 0, CTRL_ALU(6)
+        S_LDG_E_U16 227, 236, 0, CTRL_WR(5, 1), PRED_P4
+        S_F16_TO_F32_H0 227, 227, CTRL_WAIT((1 << _i) | 32, 1)
+        %assign _t 0
+        %rep 4
+            %assign _c (228 + 2*_i + (_t >> 1))
+            %assign _m0 ((_t & 1) ? 0xaaa2 : 0x8880)
+            %assign _m1 ((_t & 1) ? 0xbbb3 : 0x9991)
+            S_PRMT_I 238, _c, _m0, RZ, CTRL_ALU(1)
+            S_PRMT_I 239, _c, _m1, RZ, CTRL_ALU(1)
+            S_I2F_S32 238, 238, CTRL_ALU(1)
+            S_I2F_S32 239, 239, CTRL_ALU(1)
+            S_FMUL_R 238, 238, 227, CTRL_ALU(1)
+            S_FMUL_R 239, 239, 227, CTRL_ALU(1)
+            S_F32_TO_F16_PACK (64+4*_i+_t), 239, 238, CTRL_ALU(1)
+            %assign _t _t+1
+        %endrep
+        %assign _i _i+1
+    %endrep
+%endif
     %assign _i 0
     %rep 4
         S_STS_128 R30, (_i*512), (64+4*_i), CTRL_RD_WAIT(4, (1 << _i), 2)
@@ -874,6 +984,10 @@ KERNEL %1
     S_MOV_C0 190, 0x1a0, CTRL_ALU(1)   ; batch
     S_MOV_C0 R6, 0x1a4, CTRL_ALU(1)     ; qwidth
     S_MOV_C0 R7, 0x1a8, CTRL_ALU(1)     ; kvwidth
+%ifdef KV_Q8_KERNEL
+    S_SHF_R_U32_I 224, R7, 4, CTRL_ALU(1)
+    S_IADD3_R 224, R7, 224, RZ, CTRL_ALU(6) ; q8 stride = kvwidth + kvwidth>>4
+%endif
     S_MOV_C0 191, 0x1ac, CTRL_ALU(1)   ; position (pos0)
     S_MOV_C0 R9, 0x198, CTRL_ALU(4)     ; gqa_shift
 
@@ -953,19 +1067,35 @@ KERNEL %1
 .qsa_kh_done:
     ; Immutable K_base (208:209) = k_cache + (kh*256 + R5)*2
     S_IMAD_I R32, R8, 256, R5, CTRL_ALU(6)
-%ifdef Q4_BLOCKS
-    S_MOV_R 218, R32, CTRL_ALU(6)
+%ifdef KV_Q8_KERNEL
+    S_SHF_R_U32_I 225, R32, 5, CTRL_ALU(1)
+    S_SHL_I 225, 225, 1, CTRL_ALU(6)
+    S_IADD3_R 225, R7, 225, RZ, CTRL_ALU(6)
+    S_ISUB_R 225, 225, R32, CTRL_ALU(6)     ; delta_K
+    S_IMAD_WIDE_U32_I 208, R32, 1, 208, CTRL_ALU(6)
 %else
+ %ifdef Q4_BLOCKS
+    S_MOV_R 218, R32, CTRL_ALU(6)
+ %else
     S_IMAD_WIDE_U32_I 208, R32, 2, 208, CTRL_ALU(6)
+ %endif
 %endif
     ; Immutable V_base (210:211) = v_cache + (kh*256 + R3 + (lane&7)*8)*2
     S_LOP3_I R33, R0, 7, LOP3_AND, CTRL_ALU(6)
     S_IMAD_I R33, R33, 8, R3, CTRL_ALU(6)
     S_IMAD_I R33, R8, 256, R33, CTRL_ALU(6)
-%ifdef Q4_BLOCKS
-    S_MOV_R 219, R33, CTRL_ALU(6)
+%ifdef KV_Q8_KERNEL
+    S_SHF_R_U32_I 226, R33, 5, CTRL_ALU(1)
+    S_SHL_I 226, 226, 1, CTRL_ALU(6)
+    S_IADD3_R 226, R7, 226, RZ, CTRL_ALU(6)
+    S_ISUB_R 226, 226, R33, CTRL_ALU(6)     ; delta_V
+    S_IMAD_WIDE_U32_I 210, R33, 1, 210, CTRL_ALU(6)
 %else
+ %ifdef Q4_BLOCKS
+    S_MOV_R 219, R33, CTRL_ALU(6)
+ %else
     S_IMAD_WIDE_U32_I 210, R33, 2, 210, CTRL_ALU(6)
+ %endif
 %endif
 
     ; Shared memory offsets for V staging (identical to k_flash256_half)
@@ -1362,6 +1492,10 @@ KERNEL %1
 
 FLASH256_QSA_KERNEL k_flash256_qsa, 0
 FLASH256_QSA_KERNEL k_flash256_qsa_sparse, 1
+%define KV_Q8_KERNEL
+FLASH256_QSA_KERNEL k_flash256_qsa_q8, 0
+FLASH256_QSA_KERNEL k_flash256_qsa_sparse_q8, 1
+%undef KV_Q8_KERNEL
 
 %ifndef SASS_SM120
 ; ============================================================================
