@@ -742,7 +742,12 @@ bm_llm_get_info:
     mov [rdi+LLM_INFO_TOK_THINK_S],eax
     mov eax,[tok_think_end]
     mov [rdi+LLM_INFO_TOK_THINK_E],eax
-    mov dword [rdi+LLM_INFO_FAMILY_ID],0 ; FAM_QWEN_CHATML
+    xor eax,eax
+    cmp byte [is_qwen4],0
+    je .fam_id
+    mov eax,4                            ; FAM_QWEN4 (qwen4exp chat template)
+.fam_id:
+    mov [rdi+LLM_INFO_FAMILY_ID],eax
     mov dword [rdi+LLM_INFO_FLAGS],1     ; has_think_tokens
     lea rax,[bm_model_short]
     mov [rdi+LLM_INFO_SHORT_PTR],rax
