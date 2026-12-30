@@ -51,6 +51,30 @@ into llm.asm.
   22.4/24.5 GB used) → int8 KV halves that → 128K context or ~2 GB more
   headroom for prefill chunks / expert cache.
 
+#### Item 1 — investigation notes (where everything lives)
+
+- `kv_half` (1 = FP16, 0 = FP32): declared `main.asm:265`, set by the CLI
+  parse `main.asm:275/379/382` (`--kv-fp16` / `--kv-fp32`).
+- Sizing: `kvwidth` (`host_graph.asm:153`, set at 427);
+  `kv_plane = kvwidth << 10 >> kv_half` and `kv_bytes_block` =
+  sum over attention layers (`QKV == 0`) of `2 * kv_plane`
+  (`kv_blocks.inc:30-45`); `kv_cover.inc:19` shifts by `kv_half` too.
+- KV write: kernel `k_qk_norm_rope_kv_half` (`kernels_decode.asm:3134`,
+  macro `QK_NORM_ROPE_KV` at 2830; second macro arg = bytes per element:
+  2 = half, 4 = fp32). Store address:
+  `k_cache + ((start_pos+b)*kvwidth + kh*hdim) * %2`
+  (`kernels_decode.asm` ~2945-2960).
+- KV read / attention: `k_attn_gate_128_half`, `k_attn_gate_256_half`,
+  `k_attn_gate_256_prefill_half` (`kernels_attention.asm`); host kernel
+  selection checks `kv_half` at `host_graph.asm:6761-7080` and passes
+  `kvwidth` at `ARG32_AT 0x48` (6903/6962/7036).
+- Qwen4 (our model) hard-requires FP16 KV on the sparse/indexer path:
+  `host_qwen4.asm:451` `cmp byte [kv_half],1 / jne bad_shape`.
+- First code step: add `kv_q8` + `--kv-int8` flag; define the int8 KV
+  layout (int8 K/V rows + one fp16 scale per head row, or per 32-element
+  block); quantize in `QK_NORM_ROPE_KV`; dequant (or DP4A) in the
+  attention kernels; relax the `host_qwen4.asm` guard to accept q8.
+
 ### 2. KVA — approximate late-layer state for long cold prompts
 
 - Strata: `docs/KVA.md` (`STRATA_KVA=1`, opt-in, approximate).
