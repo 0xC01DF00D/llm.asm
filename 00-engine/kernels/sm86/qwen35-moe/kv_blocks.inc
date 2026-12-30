@@ -29,11 +29,21 @@ kv_slot:
 kv_setup:
     cmp byte [mtp_ready],0
     jne usage_error
+    cmp byte [kv_q8],0
+    je .plane_std
+    ; int8 KV: 256 token rows x kvwidth bytes + one fp16 scale per 64 values
+    ; (kvwidth/64 * 2 bytes per row) -> kvwidth * (256 + 8)
+    mov rax,[kvwidth]
+    imul rax,264
+    mov [kv_plane],rax
+    jmp .plane_done
+.plane_std:
     mov rax,[kvwidth]
     shl rax,10
     mov cl,[kv_half]
     shr rax,cl
     mov [kv_plane],rax
+.plane_done:
     mov qword [kv_bytes_block],0
     xor ecx,ecx
     mov edx,layers

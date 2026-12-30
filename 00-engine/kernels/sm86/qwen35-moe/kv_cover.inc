@@ -14,10 +14,20 @@ kv_cover_verify:
 kv_cover:
     cmp qword [kv_span],0
     je .done
+    cmp byte [kv_q8],0
+    je .cv_std
+    ; int8 KV row: kvwidth bytes + 2 bytes per 64-value group (kvwidth/32)
+    mov rdi,[kvwidth]
+    mov rax,rdi
+    shr rax,5
+    add rdi,rax
+    jmp .cv_have
+.cv_std:
     imul rdi,[kvwidth]
     shl rdi,2
     mov cl,[kv_half]
     shr rdi,cl
+.cv_have:
     cmp rdi,[kv_backed]
     jbe .done
     push r12
