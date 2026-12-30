@@ -152,6 +152,12 @@ extern k_delta_gates_log_precompute,k_delta_chunk_prep,k_delta_chunk_state
 %define LLM_INFO_KV_MB          88
 %define LLM_INFO_TOK_TR_OPEN    96
 %define LLM_INFO_TOK_TR_CLOSE   100
+%define LLM_INFO_KV_MODE        104
+%define LLM_INFO_HDIM           108
+%define LLM_INFO_NHEAD          112
+%define LLM_INFO_NKV            116
+%define LLM_INFO_GQA_SHIFT      120
+%define LLM_INFO_ATTN_MODE      124
 
 global bm_qwen35_entry
 global sys_write_all
@@ -748,6 +754,26 @@ bm_llm_get_info:
     mov [rdi+LLM_INFO_TOK_TR_OPEN],eax
     mov eax,[bm_tok_tr_close]
     mov [rdi+LLM_INFO_TOK_TR_CLOSE],eax
+    ; debug: KV mode (0 fp32, 1 fp16, 2 int8 q8), attention geometry, last kernel family
+    xor eax,eax
+    cmp byte [kv_half],0
+    je .kv_mode
+    mov eax,1
+    cmp byte [kv_q8],0
+    je .kv_mode
+    mov eax,2
+.kv_mode:
+    mov [rdi+LLM_INFO_KV_MODE],eax
+    mov eax,[hdim]
+    mov [rdi+LLM_INFO_HDIM],eax
+    mov eax,[nhead]
+    mov [rdi+LLM_INFO_NHEAD],eax
+    mov eax,[nkv]
+    mov [rdi+LLM_INFO_NKV],eax
+    mov eax,[gqa_shift]
+    mov [rdi+LLM_INFO_GQA_SHIFT],eax
+    movzx eax,byte [attn_mode]
+    mov [rdi+LLM_INFO_ATTN_MODE],eax
     ret
 
 ; Record rdx token ids at rsi into sample_history[position..] (the sampler's

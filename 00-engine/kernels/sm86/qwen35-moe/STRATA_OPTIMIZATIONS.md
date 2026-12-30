@@ -51,6 +51,11 @@ into llm.asm.
   `k_flash256_qsa_q8` / `k_flash256_qsa_gqa8_q8` (prefill) and, past 2052
   tokens, `k_flash256_qsa_sparse_gqa8_q8` + `k_flash256_dec_gqa8_sparse_q8`
   with `k_idx_topk_512` -- the Qwen4 selection with the q8 kernels.
+  Live check on the 3090: `GET /debug` (Bearer token) reports `kv_mode`
+  (2 = int8), `pos`/`max_seq`, `layers`/`experts`, `hdim`/`nhead`/`nkv`/`gqa`,
+  `attn` (last attention kernel family: 1 QSA-1w, 2 QSA-GQA8, 3/4 sparse,
+  5 flash256, 6 SIMT prefill, 7/8 attn_gate 128/256, 9 stripes, 10/11 dec
+  GQA8 dense/sparse) and the tunnel connection states `tun[4]` (6 = serving).
   Open (hardware): run on the 3090 with `--kv-int8`:
   - `python3 tests/test_parity.py build/qwen35 <model.gguf> --gpu 0 --kv-int8`
     (compares the int8-KV greedy continuation against the FP16-KV run),

@@ -51,6 +51,12 @@
 %define LLM_INFO_KV_MB          88      ; u64 -> KV cache MiB
 %define LLM_INFO_TOK_TR_OPEN    96      ; u32 -> optional <tool_response> special token ID
 %define LLM_INFO_TOK_TR_CLOSE   100     ; u32 -> optional </tool_response> special token ID
+%define LLM_INFO_KV_MODE        104     ; u32 -> 0 = fp32, 1 = fp16, 2 = int8 (q8)
+%define LLM_INFO_HDIM           108     ; u32 -> attention head dimension
+%define LLM_INFO_NHEAD          112     ; u32 -> query head count
+%define LLM_INFO_NKV            116     ; u32 -> KV head count
+%define LLM_INFO_GQA_SHIFT      120     ; u32 -> log2(nhead / nkv)
+%define LLM_INFO_ATTN_MODE      124     ; u32 -> last attention kernel family (host_graph attn_mode)
 %define LLM_INFO_SIZE           128
 
 ; Chat family IDs (shared with os/chat_families.inc)

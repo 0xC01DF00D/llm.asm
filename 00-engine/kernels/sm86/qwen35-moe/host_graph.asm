@@ -177,6 +177,20 @@ state_ptrs: resq 64*2
 ssm_bytes: resq 1
 conv_bytes: resq 1
 kv_bytes: resq 1
+attn_mode: resb 1                     ; last attention kernel family (ATTM_*)
+; attention kernel family ids reported by GET /debug (llm_info_t ATTN_MODE)
+%define ATTM_NONE          0
+%define ATTM_QSA_1W        1
+%define ATTM_QSA_GQA8      2
+%define ATTM_QSA_SPARSE_1W 3
+%define ATTM_QSA_SP_SGQA8  4
+%define ATTM_FLASH256      5
+%define ATTM_SIMT_PREFILL  6
+%define ATTM_ATTN_GATE_128 7
+%define ATTM_ATTN_GATE_256 8
+%define ATTM_STRIPES       9
+%define ATTM_DEC_GQA8      10
+%define ATTM_DEC_GQA8_SP   11
 temp: resq 1
 ; 20 activation buffers (CHUNK * MAX_WIDTH * 4 each)
 sx: resq 1
@@ -6961,6 +6975,7 @@ emit_one_layer:
     mov edi,k_flash256_qsa_gqa8_q8
     mov dword [k_regs],248
 .fa_qsa_gqa8_ld:
+    mov byte [attn_mode],ATTM_QSA_GQA8
     call launch_ex
     mov dword [k_smem_cfg],9
     jmp .fa_wo
@@ -6987,6 +7002,7 @@ emit_one_layer:
     mov edi,k_flash256_qsa_q8
     mov dword [k_regs],248
 .fa_qsa_1w_ld:
+    mov byte [attn_mode],ATTM_QSA_1W
     call launch_ex
     jmp .fa_wo
 .fa_qsa_sparse:
@@ -7025,6 +7041,7 @@ emit_one_layer:
     mov edi,k_flash256_qsa_sparse_gqa8_q8
     mov dword [k_regs],248
 .fa_qsa_sgqa8_ld:
+    mov byte [attn_mode],ATTM_QSA_SP_SGQA8
     call launch_ex
     mov dword [k_smem_cfg],9
     jmp .fa_wo
@@ -7051,6 +7068,7 @@ emit_one_layer:
     mov edi,k_flash256_qsa_sparse_q8
     mov dword [k_regs],248
 .fa_qsa_s1w_ld:
+    mov byte [attn_mode],ATTM_QSA_SPARSE_1W
     call launch_ex
     jmp .fa_wo
 .fa_prefill_legacy:
@@ -7087,6 +7105,7 @@ emit_one_layer:
     je .fa_pf_flash_ld
     mov edi,k_flash256_q8
 .fa_pf_flash_ld:
+    mov byte [attn_mode],ATTM_FLASH256
 %ifdef SASS_SM120
 %ifndef NO_P22_FLASH_PF
     mov edi,k_flash256_half_pf      ; P22: next K/V tile loaded during this one
@@ -7115,6 +7134,7 @@ emit_one_layer:
     mov edi,k_attn_gate_256_prefill_q8
     mov dword [k_regs],144
 .fa_simt_ld:
+    mov byte [attn_mode],ATTM_SIMT_PREFILL
     call launch_ex
     jmp .fa_wo
 
@@ -7170,6 +7190,11 @@ emit_one_layer:
 .fa_dec_q8_regs:
     mov dword [k_regs],248
 .fa_dec_go:
+    mov byte [attn_mode],ATTM_DEC_GQA8
+    cmp byte [q4_step_sparse],0
+    je .fa_dec_mode_ok
+    mov byte [attn_mode],ATTM_DEC_GQA8_SP
+.fa_dec_mode_ok:
     mov rsi,[nkv]
     call launch_ex
     jmp .fa_wo
@@ -7228,6 +7253,7 @@ emit_one_layer:
     mov eax,[batch]
     mov [grid_y],eax
     mov dword [grid_z],8
+    mov byte [attn_mode],ATTM_STRIPES
     cmp byte [kv_q8],0
     jne .fa_stripes_q8
     OP_EX k_attn_gate_256_stripes,[nhead],128,56,1024
@@ -7332,6 +7358,11 @@ emit_one_layer:
     cmp qword [hdim],128
     cmove edi,eax
 .fa_launch_attn_go:
+    mov byte [attn_mode],ATTM_ATTN_GATE_256
+    cmp qword [hdim],128
+    jne .fa_launch_attn_m
+    mov byte [attn_mode],ATTM_ATTN_GATE_128
+.fa_launch_attn_m:
     mov dword [k_block_x],128
     mov dword [k_regs],64
     mov dword [k_shmem],0x1400

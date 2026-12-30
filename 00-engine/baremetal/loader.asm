@@ -614,6 +614,7 @@ check_model:
 %include "net/udp_dhcp.inc"
 %include "net/tcp.inc"
 %define HTTP_HAS_FB 1
+%define HTTP_LLM_DEBUG 1
 %include "net/http_openai.inc"
 ; Phase-1 QUIC/TLS 1.3 crypto substrate (tunnel connector): HKDF/HMAC on the
 ; existing SHA-256, AES-GCM via AES-NI+PCLMULQDQ, and X25519.

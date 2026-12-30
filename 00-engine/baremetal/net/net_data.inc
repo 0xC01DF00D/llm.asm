@@ -65,6 +65,7 @@ k_p_index:       db `/index.html`,0
 k_p_health:      db `/health`,0
 k_p_models:      db `/v1/models`,0
 k_p_shot:        db `/screenshot`,0
+k_p_debug:       db `/debug`,0
 k_p_chat:        db `/v1/chat/completions`,0
 k_p_apps_pre:    db `/apps/`,0
 
@@ -189,6 +190,26 @@ K_ERR_NOENG_LEN  equ ($ - k_err_noeng)
 
 k_health:        db '{"status":"ok"}'
 K_HEALTH_LEN equ $ - k_health
+; GET /debug (Bearer): live engine snapshot (kv mode, geometry, last attention
+; kernel family, tunnel connection states).
+k_dbg_model:     db '{"model":"',0
+k_dbg_arch:      db '","arch":"',0
+k_dbg_q:         db '"',0
+k_dbg_kv:        db ',"kv_mode":',0
+k_dbg_pos:       db ',"pos":',0
+k_dbg_maxseq:    db ',"max_seq":',0
+k_dbg_layers:    db ',"layers":',0
+k_dbg_experts:   db ',"experts":',0
+k_dbg_hdim:      db ',"hdim":',0
+k_dbg_nhead:     db ',"nhead":',0
+k_dbg_nkv:       db ',"nkv":',0
+k_dbg_gqa:       db ',"gqa":',0
+k_dbg_attnm:     db ',"attn":',0
+k_dbg_kvmb:      db ',"kv_mb":',0
+k_dbg_tun:       db ',"tun":[',0
+k_dbg_comma:     db ',',0
+k_dbg_end_tun:   db ']}',0
+k_dbg_end:       db '}',0
 k_err_auth:      db '{"error":"Bearer token required"}'
 K_ERR_AUTH_LEN equ $ - k_err_auth
 

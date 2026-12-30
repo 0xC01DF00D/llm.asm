@@ -3670,12 +3670,120 @@ http_try_handle:
     lea rdx,[k_p_health]
     call http_slice_eq
     test eax,eax
-    jz .chk_models
+    jz .chk_debug
     mov rdi,rbx
     lea rsi,[k_http_200]
     lea rdx,[k_ct_json]
     lea rcx,[k_health]
     mov r8d,K_HEALTH_LEN
+    call http_send_simple
+    jmp .finish_conn
+
+.chk_debug:
+    ; GET /debug (token required): live engine + tunnel snapshot for tests
+    mov rdi,[rsp+16]
+    mov esi,[rsp+24]
+    lea rdx,[k_p_debug]
+    call http_slice_eq
+    test eax,eax
+    jz .chk_models
+    test ebp,HTTP_AUTHORIZED
+    jz .unauthorized
+%ifdef HTTP_LLM_DEBUG
+    call llm_hal_refresh_info
+%endif
+    lea rdi,[http_resp_buf]
+    lea r14,[rdi+1024]
+    lea rsi,[k_dbg_model]
+    call http_buf_puts
+    call http_model_ptr
+    call http_buf_puts
+    lea rsi,[k_dbg_arch]
+    call http_buf_puts
+%ifdef HTTP_LLM_DEBUG
+    mov rsi,[llm_info_cur+LLM_INFO_ARCH_PTR]
+    test rsi,rsi
+    jz .dbg_no_arch
+    call http_buf_puts
+.dbg_no_arch:
+%endif
+    lea rsi,[k_dbg_q]
+    call http_buf_puts
+%ifdef HTTP_LLM_DEBUG
+    lea rsi,[k_dbg_kv]
+    call http_buf_puts
+    mov eax,[llm_info_cur+LLM_INFO_KV_MODE]
+    call http_buf_u64
+    lea rsi,[k_dbg_pos]
+    call http_buf_puts
+    mov rax,[llm_info_cur+LLM_INFO_CTX_POS]
+    call http_buf_u64
+    lea rsi,[k_dbg_maxseq]
+    call http_buf_puts
+    mov rax,[llm_info_cur+LLM_INFO_CTX_MAX]
+    call http_buf_u64
+    lea rsi,[k_dbg_layers]
+    call http_buf_puts
+    mov rax,[llm_info_cur+LLM_INFO_N_LAYERS]
+    call http_buf_u64
+    lea rsi,[k_dbg_experts]
+    call http_buf_puts
+    mov rax,[llm_info_cur+LLM_INFO_N_EXPERTS]
+    call http_buf_u64
+    lea rsi,[k_dbg_hdim]
+    call http_buf_puts
+    mov eax,[llm_info_cur+LLM_INFO_HDIM]
+    call http_buf_u64
+    lea rsi,[k_dbg_nhead]
+    call http_buf_puts
+    mov eax,[llm_info_cur+LLM_INFO_NHEAD]
+    call http_buf_u64
+    lea rsi,[k_dbg_nkv]
+    call http_buf_puts
+    mov eax,[llm_info_cur+LLM_INFO_NKV]
+    call http_buf_u64
+    lea rsi,[k_dbg_gqa]
+    call http_buf_puts
+    mov eax,[llm_info_cur+LLM_INFO_GQA_SHIFT]
+    call http_buf_u64
+    lea rsi,[k_dbg_attnm]
+    call http_buf_puts
+    mov eax,[llm_info_cur+LLM_INFO_ATTN_MODE]
+    call http_buf_u64
+    lea rsi,[k_dbg_kvmb]
+    call http_buf_puts
+    mov rax,[llm_info_cur+LLM_INFO_KV_MB]
+    call http_buf_u64
+%endif
+%ifdef TBM_NCONN
+    lea rsi,[k_dbg_tun]
+    call http_buf_puts
+    mov qword [rsp+48],0
+.dbg_tun_lp:
+    cmp qword [rsp+48],0
+    je .dbg_tun_nc
+    lea rsi,[k_dbg_comma]
+    call http_buf_puts
+.dbg_tun_nc:
+    mov rcx,[rsp+48]
+    lea rdx,[tbm_state]
+    movzx eax,byte [rdx+rcx]
+    call http_buf_u64
+    inc qword [rsp+48]
+    cmp qword [rsp+48],TBM_NCONN
+    jb .dbg_tun_lp
+    lea rsi,[k_dbg_end_tun]
+    call http_buf_puts
+%else
+    lea rsi,[k_dbg_end]
+    call http_buf_puts
+%endif
+    lea rcx,[http_resp_buf]
+    mov r8,rdi
+    sub r8,rcx
+    mov rdi,rbx
+    lea rsi,[k_http_200]
+    lea rdx,[k_ct_json]
     call http_send_simple
     jmp .finish_conn
 
