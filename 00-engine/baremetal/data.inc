@@ -333,6 +333,13 @@ block_io_guid: dd 0x964e5b21
 k_q35_loading: db `Loading GGUF via UEFI BlockIO: `,0
 k_q35_mib:     db ` MiB `,0
 k_q35_menu_head: db `\r\nModels on this drive:\r\n`,0
+k_q35_unlock_head: db `\r\nTensor core boot mode:\r\n`,0
+k_q35_unlock_1:    db `  1. Unlocked tensor cores (headless: GPU FLR blanks the display)\r\n`,0
+k_q35_unlock_2:    db `  2. Locked tensor cores (display stays on)\r\n`,0
+k_q35_unlock_ask:  db `Press 1 or 2. Enter or no key for 5 seconds starts 1.\r\n`,0
+k_q35_unlock_go:   db `Tensor mode: `,0
+k_q35_unlock_u:    db `unlocked (headless)\r\n`,0
+k_q35_unlock_l:    db `locked (display on)\r\n`,0
 k_q35_menu_ask:  db `Press a number to choose. Enter or no key for 10 seconds starts 1.\r\n`,0
 k_q35_menu_go:   db `Starting `,0
 k_q35_loaded:  db `GGUF v3 loaded into RAM OK!\r\n`,0

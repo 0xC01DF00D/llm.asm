@@ -26,6 +26,116 @@
 ; ----------------------------------------------------------------------------
 %define Q35_MENU_SECS       10
 %define Q35_MENU_MAX        9                   ; keys 1-9
+
+; ============================================================================
+; q35_pick_unlock_mode() - GRUB-style countdown menu before the payload load.
+;   1 = unlocked tensor cores (headless: the GPU FLR blanks the display)
+;   2 = locked tensor cores (display stays on)
+; Enter / no key for Q35_UNLOCK_MENU_SECS starts 1. Any other key stops the
+; countdown and waits for 1/2/Enter. Sets gpu_unlock_force + gpu_unlock_state
+; so the M1b unlock hook sees the choice.
+; ============================================================================
+%define Q35_UNLOCK_MENU_SECS 5
+
+q35_pick_unlock_mode:
+    push rbx
+    push r15
+    ; drop stale keys (the Enter from the firmware's boot menu) before printing
+    mov rax,[system_table]
+    mov rdi,[rax+48]
+    test rdi,rdi
+    jz .drain_ser
+    xor esi,esi
+    mov rax,[rdi]
+    call efi_call
+.drain_ser:
+    cmp byte [serial_present],0
+    je .show
+    mov ecx,64
+.drain_lp:
+    mov dx,0x3fd
+    in al,dx
+    cmp al,0xff
+    je .show
+    test al,1
+    jz .show
+    mov dx,0x3f8
+    in al,dx
+    dec ecx
+    jnz .drain_lp
+.show:
+    say k_q35_unlock_head
+    say k_q35_unlock_1
+    say k_q35_unlock_2
+    say k_q35_unlock_ask
+    xor ebx,ebx                         ; default: 1 = unlocked
+    mov r15d,Q35_UNLOCK_MENU_SECS*20    ; 50 ms polls
+.poll:
+    cmp byte [serial_present],0
+    je .conin
+    mov dx,0x3fd
+    in al,dx
+    cmp al,0xff
+    je .conin
+    test al,1
+    jz .conin
+    mov dx,0x3f8
+    in al,dx
+    movzx eax,al
+    jmp .key
+.conin:
+    mov rax,[system_table]
+    mov rdi,[rax+48]                    ; ConIn
+    test rdi,rdi
+    jz .tick
+    lea rsi,[q35_menu_key]
+    mov rax,[rdi+8]                     ; ReadKeyStroke
+    call efi_call
+    test rax,rax
+    jnz .tick
+    movzx eax,word [q35_menu_key+2]     ; UnicodeChar
+.key:
+    cmp eax,'1'
+    je .ch1
+    cmp eax,'2'
+    je .ch2
+    cmp eax,13
+    je .chosen
+    cmp eax,10
+    je .chosen
+    mov r15d,-1                         ; any other key: stop countdown, wait
+    jmp .tick
+.ch1:
+    xor ebx,ebx
+    jmp .chosen
+.ch2:
+    mov ebx,1
+    jmp .chosen
+.tick:
+    mov edi,50000                       ; 50 ms
+    boot_call 248                       ; Stall
+    cmp r15d,0
+    jl .poll
+    dec r15d
+    jnz .poll
+.chosen:
+    test ebx,ebx
+    jnz .locked
+    mov dword [gpu_unlock_force],1      ; bypass the display-ownership gate
+    mov dword [gpu_unlock_state],0
+    say k_q35_unlock_go
+    say k_q35_unlock_u
+    jmp .done
+.locked:
+    mov dword [gpu_unlock_force],0
+    mov dword [gpu_unlock_state],3      ; skip the M1b unlock hook
+    say k_q35_unlock_go
+    say k_q35_unlock_l
+.done:
+    pop r15
+    pop rbx
+    ret
+
 q35_pick_model:
     lea rcx,[q35_sb_buf+8]
     mov rax,'ASMLMENU'
@@ -153,6 +263,9 @@ q35_pick_model:
     jmp puts
 
 load_qwen35_payloads:
+%ifdef GPU_TENSOR_UNLOCK
+    call q35_pick_unlock_mode
+%endif
     ; 1. Load GSP.DAT (manifest entry #1) into payloads[1] using existing load_file
     lea r12,[manifest]
     ; Skip entry #0 (MODEL.DAT)
