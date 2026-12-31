@@ -992,6 +992,7 @@ net_stack_down:
 ; ----------------------------------------------------------------------------
 net_stack_up:
     push rbx
+    push r12
     mov byte [net_up],0
     mov byte [net_dhcp_ok],0
     mov byte [net_in_infer],0
@@ -1012,6 +1013,20 @@ net_stack_up:
     rep stosq
     call net_tcp_init
     mov byte [net_up],1
+    ; After the hardware reset the PHY re-negotiates the link; DHCP cannot
+    ; pass traffic until it is up again. Wait up to 10 s for link before
+    ; starting the 9 s DHCP window (instant when the link never dropped).
+    call net_now_ms
+    mov r12,rax
+.link_wait:
+    call net_link_status
+    test eax,eax
+    jnz .link_ok
+    call net_now_ms
+    sub rax,r12
+    cmp rax,10000
+    jb .link_wait
+.link_ok:
     call net_dhcp_acquire
 %ifdef TUNNEL_BM
     call tunnel_bm_up
@@ -1021,6 +1036,7 @@ net_stack_up:
 .fail:
     xor eax,eax
 .out:
+    pop r12
     pop rbx
     ret
 
