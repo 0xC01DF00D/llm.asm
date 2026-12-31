@@ -2,7 +2,7 @@
 ; net/udp_dhcp.inc - Pure x86-64 NASM UDP + Real DHCPv4 Client (DISCOVER/OFFER/REQUEST/ACK)
 ;
 ; Acquires a live LAN IPv4 address, subnet mask, and gateway on Proxmox vmbr0
-; (or QEMU slirp). Falls back cleanly to static 192.168.1.250/24 (gw 192.168.1.1)
+; (or QEMU slirp). Falls back cleanly to static 10.0.0.203/24 (gw 10.0.0.254)
 ; if no DHCP server responds within ~3.5 seconds.
 ; ============================================================================
 
@@ -15,9 +15,9 @@
 %define DHCP_STATE_BOUND    3
 
 ; Fallback static config (network byte order as LE dwords):
-%define NET_STATIC_IP       0xFA01A8C0  ; 192.168.1.250
+%define NET_STATIC_IP       0xCB00000A  ; 10.0.0.203
 %define NET_STATIC_MASK     0x00FFFFFF  ; 255.255.255.0
-%define NET_STATIC_GW       0x0101A8C0  ; 192.168.1.1
+%define NET_STATIC_GW       0xFE00000A  ; 10.0.0.254
 
 ; ----------------------------------------------------------------------------
 ; net_udp_send(edi=dst_ip_nbo, esi=src_port_hbo, edx=dst_port_hbo,
@@ -451,7 +451,7 @@ net_dhcp_acquire:
     ret
 
 .timeout:
-    ; Clean static fallback: 192.168.1.250/24, gateway 192.168.1.1
+    ; Clean static fallback: 10.0.0.203/24, gateway 10.0.0.254
     mov byte [dhcp_state],DHCP_STATE_IDLE
     mov dword [net_ip],NET_STATIC_IP
     mov dword [net_mask],NET_STATIC_MASK

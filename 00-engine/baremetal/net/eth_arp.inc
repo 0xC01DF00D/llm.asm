@@ -952,7 +952,7 @@ net_stack_init:
 
     mov byte [net_up],1
 
-    ; Acquire IP via real DHCPv4 (or fall back cleanly to 192.168.1.250/24)
+    ; Acquire IP via real DHCPv4 (or fall back cleanly to 10.0.0.203/24)
     say k_net_dhcp_start
     call net_dhcp_acquire
     call net_print_status
