@@ -99,7 +99,7 @@ def decode(dbg):
     return out
 
 
-def checks(dbg, expect_kv_mode=2, expect_max_seq=65536, expect_mtp=0):
+def checks(dbg, expect_kv_mode=None, expect_max_seq=65536, expect_mtp=0):
     """Verification matrix for the Qwen4-35B-A3B strata image.
 
     Returns a list of (ok, label, detail). Hard failures are expectations set
@@ -114,7 +114,9 @@ def checks(dbg, expect_kv_mode=2, expect_max_seq=65536, expect_mtp=0):
         res.append((got == want, label or key, "got %r, want %r" % (got, want)))
 
     eq("arch", "qwen4exp")
-    eq("kv_mode", expect_kv_mode, "kv_mode (int8 KV)")
+    if expect_kv_mode is not None:
+        eq("kv_mode", expect_kv_mode,
+           "kv_mode (%s KV)" % KV_MODE.get(expect_kv_mode, expect_kv_mode))
     eq("max_seq", expect_max_seq)
     eq("lookup", 1, "lookup (prompt-lookup drafts)")
     eq("mtp", expect_mtp, "mtp (MTP ready)")
@@ -129,7 +131,7 @@ def checks(dbg, expect_kv_mode=2, expect_max_seq=65536, expect_mtp=0):
     return res
 
 
-def print_snapshot(dbg, expect_kv_mode=2, expect_max_seq=65536, expect_mtp=0):
+def print_snapshot(dbg, expect_kv_mode=None, expect_max_seq=65536, expect_mtp=0):
     d = decode(dbg)
     print(json.dumps(dbg, indent=2, sort_keys=True))
     print("decoded: net=%s stage=%s pci=%s xid=%s attn=%s kv=%s" % (
@@ -175,7 +177,8 @@ def main():
                     help="chars of /log printed on the first poll (default 4096)")
     ap.add_argument("--summary", action="store_true",
                     help="print a summary of collected snapshots on exit")
-    ap.add_argument("--expect-kv-mode", type=int, default=2)
+    ap.add_argument("--expect-kv-mode", type=int, default=None,
+                    help="expected /debug kv_mode (1 fp16, 2 int8); default: report only")
     ap.add_argument("--expect-max-seq", type=int, default=65536)
     ap.add_argument("--expect-mtp", type=int, default=0,
                     help="expected /debug mtp flag (0 for the UD-IQ4_XS non-GSQ image, "

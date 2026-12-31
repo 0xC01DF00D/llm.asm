@@ -229,6 +229,7 @@ rtl8125_init:
     call hex
     lea rdi,[k_rtl8125_nl]
     call puts
+    mov eax,[rtl8125_xid]               ; puts/hex clobber eax: reload the XID
     cmp eax,0x609
     je .ver_ok                          ; RTL8125A (8125A ephy table)
     ; RTL8125B family (0x641, 0x64b, 0x681, 0x688..0x68b, 0x708, ...);

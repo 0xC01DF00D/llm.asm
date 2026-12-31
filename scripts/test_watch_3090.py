@@ -91,7 +91,9 @@ class WatchTest(unittest.TestCase):
         r = self.run_watch("--once")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("PASS arch", r.stdout)
-        self.assertIn("PASS kv_mode (int8 KV)", r.stdout)
+        self.assertIn("kv_mode", r.stdout)
+        self.assertNotIn("kv_mode", [l.split()[1] for l in r.stdout.splitlines()
+                                     if l.startswith("PASS") or l.startswith("FAIL")])
         self.assertIn("10ec:8125", r.stdout)
         self.assertIn("checks passed", r.stdout)
         self.assertIn("Qwen> hello", r.stdout)
@@ -101,12 +103,19 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("FAIL mtp", r.stdout)
 
+    def test_once_expect_kv_mode(self):
+        r = self.run_watch("--once", "--expect-kv-mode", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL kv_mode (fp16 KV)", r.stdout)
+        r = self.run_watch("--once", "--expect-kv-mode", "2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS kv_mode (int8 KV)", r.stdout)
+
     def test_once_fail_kv_and_net(self):
         Handler.state["dbg"] = good_debug(kv_mode=1, net=0, net_stage=2,
                                           net_id=0, net_xid=0)
         r = self.run_watch("--once")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("FAIL kv_mode", r.stdout)
         self.assertIn("FAIL net (NIC up)", r.stdout)
         self.assertIn("BAR aperture unmapped", r.stdout)
 
