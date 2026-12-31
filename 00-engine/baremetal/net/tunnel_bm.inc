@@ -198,6 +198,13 @@ tunnel_bm_init:
     mov qword [rdi+40],0
     mov [rdi+48],r13
     mov qword [rdi+56],1
+    ; quic_init only clears the context header and a few lengths; a restart
+    ; (/tun down + up) must start from a clean slate or the edge never
+    ; finishes the registration RPC.
+    mov rdi,r12
+    xor eax,eax
+    mov ecx,QUIC_CTX_size
+    rep stosb
     mov rdi,r12
     lea rsi,[tbm_opts]
     call quic_init

@@ -1013,6 +1013,9 @@ net_stack_up:
     call net_tcp_init
     mov byte [net_up],1
     call net_dhcp_acquire
+%ifdef TUNNEL_BM
+    call tunnel_bm_up
+%endif
     mov eax,1
     jmp .out
 .fail:

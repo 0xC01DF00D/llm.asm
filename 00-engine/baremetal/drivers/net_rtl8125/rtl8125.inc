@@ -218,10 +218,16 @@ rtl8125_init:
     push r13
     mov rbx,[net_mmio]
 
-    ; MAC version via TxConfig XID (0x7cf mask)
+    ; MAC version via TxConfig XID (0x7cf mask). Read once and keep it:
+    ; rtl_hw_start_8125 rewrites TxConfig bits 7..10, which overlap the XID
+    ; mask, so a re-init (/net up) must reuse the first read.
+    mov eax,[rtl8125_xid]
+    test eax,eax
+    jnz .have_xid
     mov eax,[rbx+R8_TCR]
     and eax,0x7cf
     mov [rtl8125_xid],eax
+.have_xid:
     mov [net_xid],eax
     cmp byte [net_quiet],0
     jne .no_print
