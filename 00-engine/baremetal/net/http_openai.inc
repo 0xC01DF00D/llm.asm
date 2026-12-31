@@ -3816,6 +3816,22 @@ http_try_handle:
     call http_buf_puts
     mov rax,[chat_log_seq]
     call http_buf_u64
+    lea rsi,[k_dbg_net]
+    call http_buf_puts
+    movzx eax,byte [net_up]
+    call http_buf_u64
+    lea rsi,[k_dbg_netstage]
+    call http_buf_puts
+    mov eax,[net_diag]
+    call http_buf_u64
+    lea rsi,[k_dbg_netid]
+    call http_buf_puts
+    mov eax,[net_pci_id]
+    call http_buf_u64
+    lea rsi,[k_dbg_netxid]
+    call http_buf_puts
+    mov eax,[net_xid]
+    call http_buf_u64
 %ifdef TBM_NCONN
     lea rsi,[k_dbg_tun]
     call http_buf_puts

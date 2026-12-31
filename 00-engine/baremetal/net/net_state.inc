@@ -7,6 +7,8 @@ net_pci_record:     resq 1
 net_mmio:           resq 1
 net_name_ptr:       resq 1
 net_pci_id:         resd 1
+net_diag:           resd 1              ; NIC init stage / failure code (see net_init)
+net_xid:            resd 1              ; Realtek TxConfig XID read by rtl8125_init
 net_rx_cur:         resd 1
 net_tx_cur:         resd 1
 net_rx_cur_len:     resd 1

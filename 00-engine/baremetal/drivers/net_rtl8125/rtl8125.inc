@@ -222,6 +222,13 @@ rtl8125_init:
     mov eax,[rbx+R8_TCR]
     and eax,0x7cf
     mov [rtl8125_xid],eax
+    mov [net_xid],eax
+    lea rdi,[k_rtl8125_xid_val]
+    call puts
+    mov eax,[rtl8125_xid]
+    call hex
+    lea rdi,[k_rtl8125_nl]
+    call puts
     cmp eax,0x609
     je .ver_ok
     cmp eax,0x641
@@ -434,9 +441,11 @@ rtl8125_init:
     mov eax,1
     jmp .out
 .unsupported:
+    mov dword [net_diag],31
     lea rdi,[k_rtl8125_xid]
     jmp .fail
 .bad_mac:
+    mov dword [net_diag],32
     lea rdi,[k_rtl8125_mac]
 .fail:
     call puts
@@ -624,6 +633,8 @@ rtl8125_e_8125a:
 
 rtl8125_xid:      dd 0
 k_rtl8125_xid:    db `NET: unsupported Realtek RTL8125 MAC revision\r\n`,0
+k_rtl8125_xid_val: db `NET: RTL8125 xid=0x`,0
+k_rtl8125_nl:     db 13,10,0
 k_rtl8125_mac:    db `NET: RTL8125 has no valid station MAC\r\n`,0
 
 %endif ; RTL8125_INC

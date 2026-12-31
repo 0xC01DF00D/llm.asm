@@ -219,6 +219,10 @@ k_dbg_lookup:    db ',"lookup":',0
 k_dbg_rounds:    db ',"rounds":',0
 k_dbg_acc:       db ',"acc":',0
 k_dbg_logseq:    db ',"logseq":',0
+k_dbg_net:       db ',"net":',0
+k_dbg_netstage:  db ',"net_stage":',0
+k_dbg_netid:     db ',"net_id":',0
+k_dbg_netxid:    db ',"net_xid":',0
 k_dbg_tun:       db ',"tun":[',0
 k_dbg_comma:     db ',',0
 k_dbg_end_tun:   db ']}',0

@@ -56,8 +56,12 @@ net_match_pci_id:
     ret
 
 %ifndef NET_SNP_DRIVER
+k_net_diag_nopci: db `NET: no supported NIC on PCI\r\n`,0
+k_net_diag_bar:   db `NET: NIC BAR aperture not mapped by firmware\r\n`,0
+
 ; Resolve the selected controller's BAR and dispatch table before enabling it.
 net_init:
+    mov dword [net_diag],0
     mov rdi,[net_pci_record]
     test rdi,rdi
     jz .unavailable
@@ -73,7 +77,7 @@ net_init:
     lea rdx,[bar_lengths]
     add rdx,rsi
     cmp qword [rdx+8+rcx*8],0          ; no validated/mapped memory aperture
-    je .unavailable
+    je .no_bar
     mov rdx,[rdi+8+rcx*8]
     mov [net_mmio],rdx
 
@@ -93,12 +97,28 @@ net_init:
     mov [rbx+4],ax
     call net_hw_init
     test eax,eax
-    jz .done
+    jz .hw_fail
     or word [rbx+4],0x0004             ; DMA only after new rings are installed
+    mov dword [net_diag],10
 .done:
     pop rbx
     ret
+.hw_fail:
+    cmp dword [net_diag],10
+    jae .done                          ; driver recorded a specific code (>= 11)
+    mov dword [net_diag],3
+    jmp .done
+.no_bar:
+    mov dword [net_diag],2
+    lea rdi,[k_net_diag_bar]
+    call puts
+    xor eax,eax
+    pop rbx
+    ret
 .unavailable:
+    mov dword [net_diag],1
+    lea rdi,[k_net_diag_nopci]
+    call puts
     xor eax,eax
     ret
 
