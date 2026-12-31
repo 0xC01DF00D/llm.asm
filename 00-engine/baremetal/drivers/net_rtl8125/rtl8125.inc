@@ -230,16 +230,16 @@ rtl8125_init:
     lea rdi,[k_rtl8125_nl]
     call puts
     cmp eax,0x609
-    je .ver_ok
-    cmp eax,0x641
-    je .ver_ok
-    cmp eax,0x681
-    je .ver_ok
-    cmp eax,0x708
-    je .ver_ok
-    cmp eax,0x688
+    je .ver_ok                          ; RTL8125A (8125A ephy table)
+    ; RTL8125B family (0x641, 0x64b, 0x681, 0x688..0x68b, 0x708, ...);
+    ; every revision other than 0x609 uses the 8125B ephy init table.
+    cmp eax,0x640
     jb .unsupported
-    cmp eax,0x68b
+    cmp eax,0x6ff
+    jbe .ver_ok
+    cmp eax,0x700
+    jb .unsupported
+    cmp eax,0x70f
     ja .unsupported
 .ver_ok:
 

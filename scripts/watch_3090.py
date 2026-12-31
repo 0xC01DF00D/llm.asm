@@ -99,7 +99,7 @@ def decode(dbg):
     return out
 
 
-def checks(dbg, expect_kv_mode=2, expect_max_seq=65536):
+def checks(dbg, expect_kv_mode=2, expect_max_seq=65536, expect_mtp=0):
     """Verification matrix for the Qwen4-35B-A3B strata image.
 
     Returns a list of (ok, label, detail). Hard failures are expectations set
@@ -117,7 +117,7 @@ def checks(dbg, expect_kv_mode=2, expect_max_seq=65536):
     eq("kv_mode", expect_kv_mode, "kv_mode (int8 KV)")
     eq("max_seq", expect_max_seq)
     eq("lookup", 1, "lookup (prompt-lookup drafts)")
-    eq("mtp", 1, "mtp (MTP ready)")
+    eq("mtp", expect_mtp, "mtp (MTP ready)")
     eq("layers", 41)
     eq("hdim", 256)
     eq("nhead", 16)
@@ -129,15 +129,13 @@ def checks(dbg, expect_kv_mode=2, expect_max_seq=65536):
     return res
 
 
-def print_snapshot(dbg, quiet=False):
+def print_snapshot(dbg, expect_kv_mode=2, expect_max_seq=65536, expect_mtp=0):
     d = decode(dbg)
-    if quiet:
-        return
     print(json.dumps(dbg, indent=2, sort_keys=True))
     print("decoded: net=%s stage=%s pci=%s xid=%s attn=%s kv=%s" % (
         dbg.get("net"), d.get("net_stage_name", "-"), d.get("net_pci", "-"),
         d.get("net_xid_hex", "-"), d.get("attn_name", "-"), d.get("kv_name", "-")))
-    for ok, label, detail in checks(dbg):
+    for ok, label, detail in checks(dbg, expect_kv_mode, expect_max_seq, expect_mtp):
         print("%s %s: %s" % ("PASS" if ok else "FAIL", label, detail))
 
 
@@ -179,6 +177,9 @@ def main():
                     help="print a summary of collected snapshots on exit")
     ap.add_argument("--expect-kv-mode", type=int, default=2)
     ap.add_argument("--expect-max-seq", type=int, default=65536)
+    ap.add_argument("--expect-mtp", type=int, default=0,
+                    help="expected /debug mtp flag (0 for the UD-IQ4_XS non-GSQ image, "
+                         "1 for a -DGSQ_MMQ -DMTP_K image)")
     a = ap.parse_args()
     if not a.token:
         ap.error("--token (or $LLM_TOKEN) is required")
@@ -192,8 +193,8 @@ def main():
         if a.no_checks:
             print(json.dumps(dbg, indent=2, sort_keys=True))
             return 0
-        res = checks(dbg, a.expect_kv_mode, a.expect_max_seq)
-        print_snapshot(dbg)
+        res = checks(dbg, a.expect_kv_mode, a.expect_max_seq, a.expect_mtp)
+        print_snapshot(dbg, a.expect_kv_mode, a.expect_max_seq, a.expect_mtp)
         bad = [r for r in res if not r[0]]
         if not a.no_log and not a.quiet and a.log_tail > 0:
             try:

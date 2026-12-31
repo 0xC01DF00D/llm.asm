@@ -24,7 +24,7 @@ def good_debug(**over):
         "max_seq": 65536, "layers": 41, "experts": 256, "hdim": 256,
         "nhead": 16, "nkv": 2, "gqa": 3, "attn": 10, "kv_mb": 1014,
         "wts_mb": 19910, "tps": 151.2, "peak_tps": 153.0, "gen": 128,
-        "turns": 1, "inf": 0, "mtp": 1, "lookup": 1, "rounds": 32, "acc": 48,
+        "turns": 1, "inf": 0, "mtp": 0, "lookup": 1, "rounds": 32, "acc": 48,
         "logseq": 40, "net": 1, "net_stage": 10,
         "net_id": 0x812510EC, "net_xid": 0x641, "tun": [6, 6, 6, 6],
     }
@@ -95,6 +95,11 @@ class WatchTest(unittest.TestCase):
         self.assertIn("10ec:8125", r.stdout)
         self.assertIn("checks passed", r.stdout)
         self.assertIn("Qwen> hello", r.stdout)
+
+    def test_once_fail_mtp_expectation(self):
+        r = self.run_watch("--once", "--expect-mtp", "1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL mtp", r.stdout)
 
     def test_once_fail_kv_and_net(self):
         Handler.state["dbg"] = good_debug(kv_mode=1, net=0, net_stage=2,

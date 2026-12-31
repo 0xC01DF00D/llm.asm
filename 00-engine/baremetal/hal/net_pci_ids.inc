@@ -18,6 +18,7 @@ net_pci_id_table:
     NET_SKU 0x8086, 0x1004, k_nic_e1000,  e1000_ops,    0
     NET_SKU 0x10ec, 0x8168, k_nic_8168h,  rtl8168h_ops, 2
     NET_SKU 0x10ec, 0x8125, k_nic_8125,   rtl8125_ops,  2  ; RTL8125 2.5GbE (Killer E3100G)
+    NET_SKU 0x10ec, 0x3000, k_nic_8125,   rtl8125_ops,  2  ; RTL8125 OEM id (Killer E3000/E3100G)
     ; Intel I219 (PCH LAN), the E1000_DEV_ID_PCH_*_I219_* ids of FreeBSD
     ; sys/dev/e1000/e1000_hw.h (BSD-3-Clause, notice in drivers/net_e1000/e1000.inc)
     NET_SKU 0x8086, 0x156f, k_nic_i219,   e1000_ops,    0, NET_PCI_F_PCH  ; SPT_I219_LM
