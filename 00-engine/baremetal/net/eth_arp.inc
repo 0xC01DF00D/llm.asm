@@ -960,3 +960,132 @@ net_stack_init:
     pop r12
     pop rbx
     ret
+
+; ----------------------------------------------------------------------------
+; net_stack_down() - bring the interface down: stop networking, drop ARP/TCP
+; state, reset the tunnel connector. The NIC itself stays mapped; /net up
+; re-runs the driver init and DHCP.
+; ----------------------------------------------------------------------------
+net_stack_down:
+    push rbx
+    mov byte [net_up],0
+    mov dword [net_diag],0
+    mov byte [net_dhcp_ok],0
+    mov byte [net_in_infer],0
+    mov dword [net_ip],0
+    mov dword [net_mask],0
+    mov dword [net_gw],0
+    lea rdi,[net_arp_table]
+    xor eax,eax
+    mov ecx,(ARP_TABLE_SIZE * ARP_ENTRY_SIZE) / 8
+    rep stosq
+    call net_tcp_init
+%ifdef TUNNEL_BM
+    call tunnel_bm_down
+%endif
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; net_stack_up() - re-initialise the NIC, re-run DHCP and print the new status.
+; Silent on the console (the TUI caller prints the chat status line itself).
+; ----------------------------------------------------------------------------
+net_stack_up:
+    push rbx
+    mov byte [net_up],0
+    mov byte [net_dhcp_ok],0
+    mov byte [net_in_infer],0
+    mov dword [net_ip],0
+    mov dword [net_mask],0
+    mov dword [net_gw],0
+    mov word [net_ip_id],1
+    mov byte [net_quiet],1
+    call net_calibrate_tsc
+    call net_init
+    mov byte [net_quiet],0
+    test eax,eax
+    jz .fail
+    call http_init_token
+    lea rdi,[net_arp_table]
+    xor eax,eax
+    mov ecx,(ARP_TABLE_SIZE * ARP_ENTRY_SIZE) / 8
+    rep stosq
+    call net_tcp_init
+    mov byte [net_up],1
+    call net_dhcp_acquire
+    mov eax,1
+    jmp .out
+.fail:
+    xor eax,eax
+.out:
+    pop rbx
+    ret
+
+%ifdef QWEN35_ENGINE
+; ----------------------------------------------------------------------------
+; net_print_status_chat() - NIC/IP/token status routed into the TUI chat log
+; (/net command; the boot-console net_print_status paints via the console
+; cursor, which the next chat redraw wipes).
+; ----------------------------------------------------------------------------
+net_print_status_chat:
+    push rbx
+    cmp byte [net_up],0
+    jne .up
+    lea rdi,[k_net_offline]
+    call wm_chat_puts
+    lea rdi,[k_net_diag_stage]
+    call wm_chat_puts
+    mov edi,[net_diag]
+    call wm_chat_print_u64
+    lea rdi,[k_net_diag_xid]
+    call wm_chat_puts
+    mov edi,[net_xid]
+    call wm_chat_print_u64
+    lea rdi,[k_net_nl]
+    call wm_chat_puts
+    pop rbx
+    ret
+.up:
+    lea rdi,[k_net_chat_up]
+    call wm_chat_puts
+    lea rdi,[net_fmt_buf]
+    mov esi,[net_ip]
+    call net_fmt_ip
+    lea rdi,[net_fmt_buf]
+    call wm_chat_puts
+    lea rdi,[k_net_chat_gw]
+    call wm_chat_puts
+    lea rdi,[net_fmt_buf]
+    mov esi,[net_gw]
+    call net_fmt_ip
+    lea rdi,[net_fmt_buf]
+    call wm_chat_puts
+    lea rdi,[k_net_chat_nic]
+    call wm_chat_puts
+    mov rdi,[net_name_ptr]
+    test rdi,rdi
+    jz .no_nic
+    call wm_chat_puts
+.no_nic:
+    lea rdi,[k_net_chat_mac]
+    call wm_chat_puts
+    lea rdi,[net_fmt_buf]
+    lea rsi,[net_mac]
+    call net_fmt_mac
+    lea rdi,[net_fmt_buf]
+    call wm_chat_puts
+    lea rdi,[k_net_chat_link]
+    call wm_chat_puts
+    call net_link_status
+    lea rdi,[k_net_down]
+    test eax,eax
+    jz .lk
+    lea rdi,[k_net_up]
+.lk:
+    call wm_chat_puts
+    lea rdi,[k_net_nl]
+    call wm_chat_puts
+    call net_print_token_line
+    pop rbx
+    ret
+%endif

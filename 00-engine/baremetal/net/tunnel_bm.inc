@@ -222,6 +222,107 @@ tunnel_bm_init:
     ret
 
 ; ---------------------------------------------------------------------------
+; tunnel_bm_down() - /tun down: stop the connector, reset its state machines.
+; The NIC and the HTTP server stay up. tunnel_bm_up() resumes it (the idle
+; loop's tunnel_bm_poll re-inits the QUIC/TLS contexts and reconnects).
+; ---------------------------------------------------------------------------
+tunnel_bm_down:
+    mov byte [tbm_disabled],1
+    jmp tbm_reset_state
+
+tunnel_bm_up:
+    mov byte [tbm_disabled],0
+tbm_reset_state:
+    mov byte [tbm_ready],0
+    mov byte [tbm_busy],0
+    mov byte [tbm_cap_on],0
+    lea rdx,[tbm_state]
+    mov dword [rdx],0
+    lea rdi,[tbm_ping_ms]
+    xor eax,eax
+    mov ecx,TBM_NCONN
+    rep stosd
+    ret
+
+%ifdef QWEN35_ENGINE
+; ---------------------------------------------------------------------------
+; tunnel_bm_print_status() - one status line into the TUI chat log (/tun)
+;   TUN  : <serving>/4 serving  state=[..]  quic=[..]  err=[..]  ready=N busy=N
+; ---------------------------------------------------------------------------
+tunnel_bm_print_status:
+    push rbx
+    lea rdi,[k_tbm_st0]
+    call wm_chat_puts
+    call tunnel_bm_serving_count
+    mov rdi,rax
+    call wm_chat_print_u64
+    lea rdi,[k_tbm_st1]
+    call wm_chat_puts
+    xor ebx,ebx
+.s1:
+    test ebx,ebx
+    jz .s1n
+    lea rdi,[k_tbm_sep]
+    call wm_chat_puts
+.s1n:
+    lea rdx,[tbm_state]
+    movzx eax,byte [rdx+rbx]
+    mov rdi,rax
+    call wm_chat_print_u64
+    inc ebx
+    cmp ebx,TBM_NCONN
+    jb .s1
+    lea rdi,[k_tbm_st2]
+    call wm_chat_puts
+    xor ebx,ebx
+.s2:
+    test ebx,ebx
+    jz .s2n
+    lea rdi,[k_tbm_sep]
+    call wm_chat_puts
+.s2n:
+    mov rax,QUIC_CTX_size
+    imul rax,rbx
+    lea rdx,[tbm_quic]
+    add rax,rdx
+    mov edi,[rax+QUIC_CTX.state]
+    call wm_chat_print_u64
+    inc ebx
+    cmp ebx,TBM_NCONN
+    jb .s2
+    lea rdi,[k_tbm_st3]
+    call wm_chat_puts
+    xor ebx,ebx
+.s3:
+    test ebx,ebx
+    jz .s3n
+    lea rdi,[k_tbm_sep]
+    call wm_chat_puts
+.s3n:
+    mov rax,QUIC_CTX_size
+    imul rax,rbx
+    lea rdx,[tbm_quic]
+    add rax,rdx
+    mov edi,[rax+QUIC_CTX.err]
+    call wm_chat_print_u64
+    inc ebx
+    cmp ebx,TBM_NCONN
+    jb .s3
+    lea rdi,[k_tbm_st4]
+    call wm_chat_puts
+    movzx edi,byte [tbm_ready]
+    call wm_chat_print_u64
+    lea rdi,[k_tbm_st5]
+    call wm_chat_puts
+    movzx edi,byte [tbm_busy]
+    call wm_chat_print_u64
+    lea rdi,[k_tbm_nl]
+    call wm_chat_puts
+    pop rbx
+    ret
+%endif
+
+; ---------------------------------------------------------------------------
 ; tbm_send_initial(rdi=idx)
 ; ---------------------------------------------------------------------------
 tbm_send_initial:
@@ -248,6 +349,8 @@ tbm_send_initial:
 ; tunnel_bm_poll() - state machine tick (call from the idle loops)
 ; ---------------------------------------------------------------------------
 tunnel_bm_poll:
+    cmp byte [tbm_disabled],0
+    jne .ret
     cmp byte [net_up],0
     je .ret
     cmp byte [tbm_ready],0
@@ -489,6 +592,26 @@ tbm_service:
     mov rsi,rax
     call tbm_proxy
 .no_data:
+    mov rdi,rbx
+    call tbm_keepalive_one
+.done:
+    pop r12
+    pop rbx
+    ret
+
+; ---------------------------------------------------------------------------
+; tbm_keepalive_one(rdi=idx) - send an ACK (if one is pending) or a PING
+; keepalive when 1 s has passed since the last one. Safe to call from the
+; token-generation loop: it never proxies an edge request.
+; ---------------------------------------------------------------------------
+tbm_keepalive_one:
+    push rbx
+    push r12
+    mov rbx,rdi
+    mov rax,QUIC_CTX_size
+    imul rax,rbx
+    lea r12,[tbm_quic]
+    add r12,rax
     cmp dword [r12+QUIC_CTX.app_ack_pending],0
     jne .send_ka
     call net_now_ms
@@ -497,7 +620,7 @@ tbm_service:
     mov eax,[rdx+rbx*4]
     sub rcx,rax
     cmp rcx,1000
-    jb .done
+    jb .out
 .send_ka:
     mov rdi,r12
     lea rsi,[tbm_out]
@@ -507,7 +630,7 @@ tbm_service:
     xor r9d,r9d
     call quic_build_1rtt
     test rax,rax
-    jz .done
+    jz .out
     lea rdi,[tbm_out]
     mov esi,eax
     mov edx,ebx
@@ -515,9 +638,36 @@ tbm_service:
     call net_now_ms
     lea rdx,[tbm_ping_ms]
     mov [rdx+rbx*4],eax
-.done:
+.out:
     pop r12
     pop rbx
+    ret
+
+; ---------------------------------------------------------------------------
+; tunnel_bm_keepalive() - tick the QUIC sessions of every serving connection
+; while the engine is busy generating tokens (the idle loop is not running).
+; ---------------------------------------------------------------------------
+tunnel_bm_keepalive:
+    cmp byte [tbm_disabled],0
+    jne .ret
+    cmp byte [tbm_ready],0
+    je .ret
+    cmp byte [net_up],0
+    je .ret
+    push rbx
+    xor ebx,ebx
+.lp:
+    lea rdx,[tbm_state]
+    cmp byte [rdx+rbx],TBM_S_SERVE
+    jne .nx
+    mov rdi,rbx
+    call tbm_keepalive_one
+.nx:
+    inc ebx
+    cmp ebx,TBM_NCONN
+    jb .lp
+    pop rbx
+.ret:
     ret
 
 ; ---------------------------------------------------------------------------

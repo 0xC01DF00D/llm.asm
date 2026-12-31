@@ -545,7 +545,7 @@ k_os_st_3:         db ' | layers=',0
 k_os_st_4:         db ' | experts=',0
 k_os_help:         db 'Keys: TAB/Ctrl+W (focus) F1(HUD) F2(Apps) F3(App) ESC(stop reply / back to Chat) PgUp/PgDn/Home/End (chat history) [live during gen!]',10
                    db 'Mouse: click a pane to focus it, the F1/F2/F3 tabs or the hints at the bottom to switch, an app in the launcher to run it; wheel scrolls the chat',10
-                   db 'Cmds: /reset /clear /effort off|low|high|xhigh /think /temp 0..2 /font small|medium|large /tools /httptools on|off /apps /hud /focus /stats /net /unlock /shell /reboot /shutdown',10,0
+                   db 'Cmds: /reset /clear /effort off|low|high|xhigh /think /temp 0..2 /font small|medium|large /tools /httptools on|off /apps /hud /focus /stats /net [up|down] /tun [up|down] /unlock /shell /reboot /shutdown',10,0
 
 k_os_c_reset:      db '/reset',0
 k_os_c_clear:      db '/clear',0
@@ -570,6 +570,16 @@ k_os_font_usage:   db 'Usage: /font small|medium|large  (small 8x8, medium 8x16,
 k_os_c_focus:      db '/focus',0
 k_os_c_stats:      db '/stats',0
 k_os_c_net:        db '/net',0
+k_os_c_tun:        db '/tun',0
+k_os_k_up:         db 'up',0
+k_os_k_down:       db 'down',0
+k_os_net_usage:    db 'Usage: /net [up|down]  (no arg: interface status + token)',10,0
+k_os_tun_usage:    db 'Usage: /tun [up|down]  (no arg: tunnel status)',10,0
+k_os_net_now_down: db 'NET: interface down (tunnel stopped)',10,0
+k_os_net_now_up:   db 'NET: interface up',10,0
+k_os_net_up_fail:  db 'NET: interface up failed (no supported NIC or BAR)',10,0
+k_os_tun_now_down: db 'TUN: stopped',10,0
+k_os_tun_now_up:   db 'TUN: connecting...',10,0
 k_os_c_help:       db '/help',0
 k_os_c_shell:      db '/shell',0
 k_os_c_reboot:     db '/reboot',0

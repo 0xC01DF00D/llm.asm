@@ -1892,6 +1892,7 @@ agent_run_steps:
     cmp byte [ag_stop_req],0            ; Esc in the chat pane: stop this reply
     jne .user_stop
     call net_poll_rx_only
+    call tunnel_bm_keepalive
 .no_tui_poll:
     ; If a complete </tool_call> was just captured -> execute tool & continue KV!
     cmp byte [ag_tc_found],0
@@ -3083,13 +3084,133 @@ os_main_run:
 .chk_net:
     lea rdi,[agent_input_buf]
     lea rsi,[k_os_c_net]
+    mov ecx,4
+    call http_istarts
+    test eax,eax
+    jz .chk_tun
+    mov al,[agent_input_buf+4]
+    test al,al
+    jz .net_status
+    cmp al,' '
+    jne .chk_tun
+    lea rbx,[agent_input_buf+5]
+.net_sp:
+    cmp byte [rbx],' '
+    jne .net_arg
+    inc rbx
+    jmp .net_sp
+.net_arg:
+    mov rdi,rbx
+    lea rsi,[k_os_k_up]
     call tc_streq
     test eax,eax
-    jz .chk_help
+    jnz .net_up_cmd
+    mov rdi,rbx
+    lea rsi,[k_os_k_down]
+    call tc_streq
+    test eax,eax
+    jnz .net_down_cmd
+    mov edi,CTAG_MUTED
+    call wm_chat_set_tag
+    lea rdi,[k_os_net_usage]
+    call wm_chat_puts
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+.net_down_cmd:
     mov edi,CTAG_TEAL
     call wm_chat_set_tag
-    call net_print_status
-    call net_print_token_line
+    call net_stack_down
+    lea rdi,[k_os_net_now_down]
+    call wm_chat_puts
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+.net_up_cmd:
+    mov edi,CTAG_TEAL
+    call wm_chat_set_tag
+    call net_stack_up
+    test eax,eax
+    jz .net_up_fail
+    lea rdi,[k_os_net_now_up]
+    call wm_chat_puts
+    call net_print_status_chat
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+.net_up_fail:
+    lea rdi,[k_os_net_up_fail]
+    call wm_chat_puts
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+.net_status:
+    mov edi,CTAG_TEAL
+    call wm_chat_set_tag
+    call net_print_status_chat
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+
+.chk_tun:
+    lea rdi,[agent_input_buf]
+    lea rsi,[k_os_c_tun]
+    mov ecx,4
+    call http_istarts
+    test eax,eax
+    jz .chk_help
+    mov al,[agent_input_buf+4]
+    test al,al
+    jz .tun_status
+    cmp al,' '
+    jne .chk_help
+    lea rbx,[agent_input_buf+5]
+.tun_sp:
+    cmp byte [rbx],' '
+    jne .tun_arg
+    inc rbx
+    jmp .tun_sp
+.tun_arg:
+    mov rdi,rbx
+    lea rsi,[k_os_k_up]
+    call tc_streq
+    test eax,eax
+    jnz .tun_up_cmd
+    mov rdi,rbx
+    lea rsi,[k_os_k_down]
+    call tc_streq
+    test eax,eax
+    jnz .tun_down_cmd
+    mov edi,CTAG_MUTED
+    call wm_chat_set_tag
+    lea rdi,[k_os_tun_usage]
+    call wm_chat_puts
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+.tun_down_cmd:
+    mov edi,CTAG_TEAL
+    call wm_chat_set_tag
+    call tunnel_bm_down
+    lea rdi,[k_os_tun_now_down]
+    call wm_chat_puts
+    call tunnel_bm_print_status
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+.tun_up_cmd:
+    mov edi,CTAG_TEAL
+    call wm_chat_set_tag
+    call tunnel_bm_up
+    lea rdi,[k_os_tun_now_up]
+    call wm_chat_puts
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+.tun_status:
+    mov edi,CTAG_TEAL
+    call wm_chat_set_tag
+    call tunnel_bm_print_status
     mov edi,CTAG_TEXT
     call wm_chat_set_tag
     jmp .os_lp

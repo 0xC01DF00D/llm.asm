@@ -11,6 +11,7 @@ tbm_tls:        resb TBM_NCONN * TLS13_CTX_size
 reserve_align 64
 tbm_state:      resb TBM_NCONN          ; per-connection state (TBM_S_*)
 tbm_ready:      resb 1                  ; contexts initialised
+tbm_disabled:   resb 1                  ; 1 = /tun down (connector stopped)
 tbm_busy:       resb 1                  ; proxy in progress (drop rx)
 tbm_cap_on:     resb 1                  ; capture mode for tcp_send
 reserve_align 8

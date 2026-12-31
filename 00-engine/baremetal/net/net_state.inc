@@ -10,6 +10,7 @@ net_tok_buf:        resb 128
 net_pci_id:         resd 1
 net_diag:           resd 1              ; NIC init stage / failure code (see net_init)
 net_xid:            resd 1              ; Realtek TxConfig XID read by rtl8125_init
+net_quiet:          resb 1              ; 1 = suppress boot-console NIC prints (re-init from the TUI)
 net_rx_cur:         resd 1
 net_tx_cur:         resd 1
 net_rx_cur_len:     resd 1

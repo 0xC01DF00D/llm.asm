@@ -223,12 +223,15 @@ rtl8125_init:
     and eax,0x7cf
     mov [rtl8125_xid],eax
     mov [net_xid],eax
+    cmp byte [net_quiet],0
+    jne .no_print
     lea rdi,[k_rtl8125_xid_val]
     call puts
     mov eax,[rtl8125_xid]
     call hex
     lea rdi,[k_rtl8125_nl]
     call puts
+.no_print:
     mov eax,[rtl8125_xid]               ; puts/hex clobber eax: reload the XID
     cmp eax,0x609
     je .ver_ok                          ; RTL8125A (8125A ephy table)

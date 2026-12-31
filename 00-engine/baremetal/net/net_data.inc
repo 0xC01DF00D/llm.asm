@@ -35,6 +35,20 @@ k_hud_net_off_mac:   db `OFFLINE (bad MAC)`,0
 k_hud_net_off_xid:   db `OFFLINE xid=`,0
 k_net_diag_stage: db `NET: diag_stage=`,0
 k_net_diag_xid:   db ` xid=0x`,0
+k_net_chat_up:    db `NET: up  ip=`,0
+k_net_chat_gw:    db `  gw=`,0
+k_net_chat_nic:   db `  nic=`,0
+k_net_chat_mac:   db `  mac=`,0
+k_net_chat_link:  db `  link=`,0
+k_net_nl:         db 10,0
+k_tbm_st0:        db `TUN  : `,0
+k_tbm_st1:        db ` serving  state=[`,0
+k_tbm_st2:        db `]  quic=[`,0
+k_tbm_st3:        db `]  err=[`,0
+k_tbm_st4:        db `]  ready=`,0
+k_tbm_st5:        db ` busy=`,0
+k_tbm_sep:        db ` `,0
+k_tbm_nl:         db 10,0
 k_hud_tun_lbl:   db `TUN  : `,0
 k_hud_tun_serving: db ` serving`,0
 k_hud_tun_conn:    db ` connecting`,0

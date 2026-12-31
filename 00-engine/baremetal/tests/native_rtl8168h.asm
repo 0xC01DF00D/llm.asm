@@ -221,6 +221,7 @@ net_tx_pkts:    resq 1
 net_pci_id:     resd 1
 net_diag:       resd 1
 net_xid:        resd 1
+net_quiet:      resb 1
 net_rx_cur:     resd 1
 net_tx_cur:     resd 1
 ticks:          resd 1
