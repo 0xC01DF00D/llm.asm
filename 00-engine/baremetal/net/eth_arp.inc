@@ -1000,12 +1000,19 @@ net_stack_up:
     mov dword [net_mask],0
     mov dword [net_gw],0
     mov word [net_ip_id],1
+    ; A hardware reset + re-init (rtl8125_init) leaves the 8125 without a
+    ; working RX path for DHCP in our tests, so a plain /net up only restarts
+    ; the software stack when the NIC was already initialised this boot.
+    ; /net reset clears net_hw_ready to force the full driver init again.
+    cmp byte [net_hw_ready],0
+    jne .hw_ok
     mov byte [net_quiet],1
     call net_calibrate_tsc
     call net_init
     mov byte [net_quiet],0
     test eax,eax
     jz .fail
+.hw_ok:
     call http_init_token
     lea rdi,[net_arp_table]
     xor eax,eax
@@ -1013,9 +1020,15 @@ net_stack_up:
     rep stosq
     call net_tcp_init
     mov byte [net_up],1
-    ; After the hardware reset the PHY re-negotiates the link; DHCP cannot
-    ; pass traffic until it is up again. Wait up to 10 s for link before
-    ; starting the 9 s DHCP window (instant when the link never dropped).
+    ; Drain any frames the NIC queued while the stack was down so the RX
+    ; ring has free descriptors for the DHCP reply.
+    mov r12d,8
+.drain:
+    call net_poll_rx_only
+    dec r12d
+    jnz .drain
+    ; Wait up to 10 s for link before starting the 9 s DHCP window (no-op
+    ; when the link never dropped).
     call net_now_ms
     mov r12,rax
 .link_wait:

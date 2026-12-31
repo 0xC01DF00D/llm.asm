@@ -100,6 +100,7 @@ net_init:
     jz .hw_fail
     or word [rbx+4],0x0004             ; DMA only after new rings are installed
     mov dword [net_diag],10
+    mov byte [net_hw_ready],1
 .done:
     pop rbx
     ret

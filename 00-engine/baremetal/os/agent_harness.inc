@@ -3110,6 +3110,11 @@ os_main_run:
     call tc_streq
     test eax,eax
     jnz .net_down_cmd
+    mov rdi,rbx
+    lea rsi,[k_os_k_reset]
+    call tc_streq
+    test eax,eax
+    jnz .net_reset_cmd
     mov edi,CTAG_MUTED
     call wm_chat_set_tag
     lea rdi,[k_os_net_usage]
@@ -3123,6 +3128,20 @@ os_main_run:
     call net_stack_down
     lea rdi,[k_os_net_now_down]
     call wm_chat_puts
+    mov edi,CTAG_TEXT
+    call wm_chat_set_tag
+    jmp .os_lp
+.net_reset_cmd:
+    mov edi,CTAG_TEAL
+    call wm_chat_set_tag
+    call net_stack_down
+    mov byte [net_hw_ready],0
+    call net_stack_up
+    test eax,eax
+    jz .net_up_fail
+    lea rdi,[k_os_net_now_up]
+    call wm_chat_puts
+    call net_print_status_chat
     mov edi,CTAG_TEXT
     call wm_chat_set_tag
     jmp .os_lp

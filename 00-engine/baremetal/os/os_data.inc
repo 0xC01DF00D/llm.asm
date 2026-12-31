@@ -573,7 +573,8 @@ k_os_c_net:        db '/net',0
 k_os_c_tun:        db '/tun',0
 k_os_k_up:         db 'up',0
 k_os_k_down:       db 'down',0
-k_os_net_usage:    db 'Usage: /net [up|down]  (no arg: interface status + token)',10,0
+k_os_k_reset:      db 'reset',0
+k_os_net_usage:    db 'Usage: /net [up|down|reset]  (no arg: interface status + token; reset = full NIC hw re-init)',10,0
 k_os_tun_usage:    db 'Usage: /tun [up|down]  (no arg: tunnel status)',10,0
 k_os_net_now_down: db 'NET: interface down (tunnel stopped)',10,0
 k_os_net_now_up:   db 'NET: interface up',10,0
