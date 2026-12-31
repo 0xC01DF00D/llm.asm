@@ -109,16 +109,23 @@ agc_subword:
 ; agc_enc_xmm(rdi=ctx): xmm0 = E_K(xmm0). Clobbers rax, rcx.
 ; ----------------------------------------------------------------------------
 agc_enc_xmm:
-    pxor xmm0,[rdi+AGC_CTX.rk]
+    ; The AGC ctx may sit at any offset inside its owner (e.g. QUIC_CTX.agc is
+    ; not 16-byte aligned), so load round keys with movdqu into a register and
+    ; use the register form of AESENC/AESENCLAST: the m128 forms fault on
+    ; unaligned addresses.
+    movdqu xmm1,[rdi+AGC_CTX.rk]
+    pxor xmm0,xmm1
     lea rax,[rdi+AGC_CTX.rk+16]
     mov ecx,[rdi+AGC_CTX.nr]
     dec ecx
 .rounds:
-    aesenc xmm0,[rax]
+    movdqu xmm1,[rax]
+    aesenc xmm0,xmm1
     add rax,16
     dec ecx
     jnz .rounds
-    aesenclast xmm0,[rax]
+    movdqu xmm1,[rax]
+    aesenclast xmm0,xmm1
     ret
 
 ; ----------------------------------------------------------------------------
