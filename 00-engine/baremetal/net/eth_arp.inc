@@ -556,10 +556,23 @@ net_arp_resolve:
 .try:
     mov edi,r12d
     call net_arp_send_request
+%ifdef DBG_NET_TRACE
+    mov eax,0x33
+    call dbg_mark
+%endif
     call net_now_ms
     mov r14,rax
 .wait:
+%ifdef DBG_NET_TRACE
+    mov eax,0x34
+    call dbg_mark
+%endif
     call net_poll_rx_only
+%ifdef DBG_NET_TRACE
+    mov eax,0x35
+    call dbg_mark
+%endif
+
     mov edi,r12d
     mov rsi,r13
     call net_arp_lookup
@@ -720,10 +733,22 @@ net_poll:
     push r14
     push r15
     call net_poll_rx_only
+%ifdef DBG_NET_TRACE
+    mov eax,0x11
+    call dbg_mark
+%endif
     call net_tcp_tick
+%ifdef DBG_NET_TRACE
+    mov eax,0x12
+    call dbg_mark
+%endif
     cmp byte [net_in_infer],0
     jne .done
     call net_tcp_dispatch_http
+%ifdef DBG_NET_TRACE
+    mov eax,0x13
+    call dbg_mark
+%endif
 .done:
     pop r15
     pop r14

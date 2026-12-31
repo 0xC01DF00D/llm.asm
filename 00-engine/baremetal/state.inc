@@ -333,6 +333,12 @@ vp_x1:          resd 1
 vp_y1:          resd 1
 wm_extra_h:     resd 1                  ; screen lines beyond the 800 of the layout
 tui_active:     resb 1
+%ifdef DBG_NET_TRACE
+dbg_stage:      resd 1
+dbg_cnt:        resd 1
+dbg_last:       resd 1
+dbg_str:        resb 40
+%endif
 hud_cur_gpu_pct: resb 1
 hud_idle_cnt:   resb 1
 resb 1

@@ -875,8 +875,20 @@ read_key_dual:
     call net_now_ms
     mov r12,rax
 .idle_net:
+%ifdef DBG_NET_TRACE
+    mov eax,0x10
+    call dbg_mark
+%endif
     call net_poll
+%ifdef DBG_NET_TRACE
+    mov eax,0x18
+    call dbg_mark
+%endif
     call tunnel_bm_poll
+%ifdef DBG_NET_TRACE
+    mov eax,0x28
+    call dbg_mark
+%endif
     mov ecx,500
 .idle_p:
     pause
@@ -887,7 +899,15 @@ read_key_dual:
     cmp rax,4
     jb .idle_net
 %ifdef QWEN35_ENGINE
+%ifdef DBG_NET_TRACE
+    mov eax,0x40
+    call dbg_mark
+%endif
     call tui_hud_idle_tick
+%ifdef DBG_NET_TRACE
+    mov eax,0x48
+    call dbg_mark
+%endif
 %endif
     jmp .poll
 .done:
@@ -1456,3 +1476,101 @@ firmware_radix_test:
 .bad:
     xor eax,eax
     ret
+
+%ifdef DBG_NET_TRACE
+; dbg_mark(eax = stage id) - on-screen hang marker for net/UI debugging.
+; Preserves every register. Draws "S=xxxx N=yyyyyyyy" near the bottom of the
+; chat pane; the value left on screen is the last stage reached.
+dbg_mark:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [dbg_stage],eax
+    inc dword [dbg_cnt]
+    mov ecx,[dbg_cnt]
+    and ecx,7
+    jnz .chk_stage
+    jmp .draw
+.chk_stage:
+    cmp eax,[dbg_last]
+    je .out
+.draw:
+    mov [dbg_last],eax
+    lea rdi,[dbg_str]
+    mov byte [rdi],'S'
+    inc rdi
+    mov byte [rdi],'='
+    inc rdi
+    mov ebx,[dbg_stage]
+    mov ecx,16
+.sl:
+    sub ecx,4
+    mov edx,ebx
+    shr edx,cl
+    and edx,15
+    cmp edx,9
+    jbe .sd
+    add edx,7
+.sd:
+    add edx,'0'
+    mov [rdi],dl
+    inc rdi
+    test ecx,ecx
+    jnz .sl
+    mov byte [rdi],' '
+    inc rdi
+    mov byte [rdi],'N'
+    inc rdi
+    mov byte [rdi],'='
+    inc rdi
+    mov ebx,[dbg_cnt]
+    mov ecx,32
+.nl:
+    sub ecx,4
+    mov edx,ebx
+    shr edx,cl
+    and edx,15
+    cmp edx,9
+    jbe .nd
+    add edx,7
+.nd:
+    add edx,'0'
+    mov [rdi],dl
+    inc rdi
+    test ecx,ecx
+    jnz .nl
+    mov byte [rdi],0
+    mov edi,24
+    mov esi,756
+    lea rdx,[dbg_str]
+    mov ecx,0x0033ff66
+    mov r8d,0x00101820
+    call fb_text1x
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    ret
+%endif

@@ -267,7 +267,15 @@ net_ipv4_send:
     jz .fail_pop
 .resolve:
     mov rsi,rsp
+%ifdef DBG_NET_TRACE
+    mov eax,0x31
+    call dbg_mark
+%endif
     call net_arp_resolve
+%ifdef DBG_NET_TRACE
+    mov eax,0x32
+    call dbg_mark
+%endif
     test eax,eax
     jz .fail_pop
 

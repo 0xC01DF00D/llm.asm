@@ -207,6 +207,10 @@ tunnel_bm_init:
     cmp ebx,TBM_NCONN
     jb .conn_loop
     mov byte [tbm_ready],1
+%ifdef DBG_NET_TRACE
+    mov eax,0x2a
+    call dbg_mark
+%endif
     mov eax,1
     jmp .out
 .fail:
@@ -262,7 +266,15 @@ tunnel_bm_poll:
     cmp eax,TBM_S_IDLE
     jne .not_idle
     mov rdi,rbx
+%ifdef DBG_NET_TRACE
+    mov eax,0x22
+    call dbg_mark
+%endif
     call tbm_send_initial
+%ifdef DBG_NET_TRACE
+    mov eax,0x23
+    call dbg_mark
+%endif
     lea rdx,[tbm_state]
     mov byte [rdx+rbx],TBM_S_INITIAL
     jmp .next
@@ -270,7 +282,15 @@ tunnel_bm_poll:
     cmp eax,TBM_S_SERVE
     jne .next
     mov rdi,rbx
+%ifdef DBG_NET_TRACE
+    mov eax,0x24
+    call dbg_mark
+%endif
     call tbm_service
+%ifdef DBG_NET_TRACE
+    mov eax,0x25
+    call dbg_mark
+%endif
 .next:
     inc ebx
     cmp ebx,TBM_NCONN
