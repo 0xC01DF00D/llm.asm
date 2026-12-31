@@ -2603,6 +2603,9 @@ os_main_run:
     call wm_chat_set_tag
     lea rdi,[k_os_ban2]
     call wm_chat_puts
+    mov edi,CTAG_TEAL
+    call wm_chat_set_tag
+    call net_print_token_line
     mov edi,CTAG_TEXT
     call wm_chat_set_tag
     call wm_chat_nl
@@ -3086,6 +3089,7 @@ os_main_run:
     mov edi,CTAG_TEAL
     call wm_chat_set_tag
     call net_print_status
+    call net_print_token_line
     mov edi,CTAG_TEXT
     call wm_chat_set_tag
     jmp .os_lp

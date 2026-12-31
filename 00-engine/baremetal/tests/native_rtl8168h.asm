@@ -9,6 +9,7 @@ section .text
 %include "hal/net_ops.inc"
 %include "drivers/net_e1000/e1000.inc"
 %include "drivers/net_rtl8168h/rtl8168h.inc"
+%include "drivers/net_rtl8125/rtl8125.inc"
 %include "hal/net_pci_ids.inc"
 
 %macro require 1
@@ -204,6 +205,10 @@ net_now_ms:
     ret
 puts:
     ret
+hex:
+    ret
+nl:
+    ret
 
 section .bss
 net_ops:        resq 1
@@ -214,6 +219,8 @@ net_name_ptr:   resq 1
 net_rx_pkts:    resq 1
 net_tx_pkts:    resq 1
 net_pci_id:     resd 1
+net_diag:       resd 1
+net_xid:        resd 1
 net_rx_cur:     resd 1
 net_tx_cur:     resd 1
 ticks:          resd 1

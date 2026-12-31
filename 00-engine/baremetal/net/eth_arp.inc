@@ -735,6 +735,74 @@ net_poll:
     ret
 
 ; ----------------------------------------------------------------------------
+; net_print_token_line() - One line with the URL and the per-boot bearer token.
+; Goes to the TUI chat log when the split WM owns the screen (so it stays in
+; scrollback and in GET /log), otherwise to the boot console.
+; ----------------------------------------------------------------------------
+%ifdef QWEN35_ENGINE
+net_print_token_line:
+    push rdi
+    push rsi
+    push rdx
+    push r14
+    cmp byte [net_up],0
+    je .offline
+    cmp byte [http_token],0
+    je .no_token
+    sub rsp,32
+    mov rdi,rsp
+    mov esi,[net_ip]
+    call net_fmt_ip
+    lea rdi,[net_tok_buf]
+    lea r14,[net_tok_buf+120]
+    lea rsi,[k_net_tok_url]
+    call http_buf_puts
+    mov rsi,rsp
+    call http_buf_puts
+    lea rsi,[k_net_tok_port]
+    call http_buf_puts
+    mov rsi,[net_name_ptr]
+    test rsi,rsi
+    jz .no_nic_name
+    call http_buf_puts
+.no_nic_name:
+    lea rsi,[k_net_tok_rb]
+    call http_buf_puts
+    lea rsi,[http_token]
+    call http_buf_puts
+    mov word [rdi],10                ; '\n' + NUL
+    add rsp,32
+    jmp .emit_line
+.offline:
+    lea rdi,[net_tok_buf]
+    lea rsi,[k_net_offline]
+    call http_buf_puts
+    mov word [rdi],10
+    jmp .emit_line
+.no_token:
+    lea rdi,[net_tok_buf]
+    lea rsi,[k_net_notok_ln]
+    call http_buf_puts
+    mov word [rdi],0
+.emit_line:
+    cmp byte [tui_active],0
+    je .to_console
+    lea rdi,[net_tok_buf]
+    call wm_chat_puts
+    jmp .done
+.to_console:
+    lea rdi,[net_tok_buf]
+    call puts
+    call nl
+.done:
+    pop r14
+    pop rdx
+    pop rsi
+    pop rdi
+    ret
+%endif
+
+; ----------------------------------------------------------------------------
 ; net_print_status() - Prints live NIC / IP / GW / Port / Packet stats
 ; ----------------------------------------------------------------------------
 net_print_status:
@@ -742,6 +810,7 @@ net_print_status:
     cmp byte [net_up],0
     jne .is_up
     say k_net_offline
+%ifdef QWEN35_ENGINE
     say k_net_diag_stage
     mov eax,[net_diag]
     call print_dec
@@ -749,6 +818,7 @@ net_print_status:
     mov eax,[net_xid]
     call hex
     call nl
+%endif
     pop rbx
     ret
 .is_up:

@@ -20,6 +20,10 @@ k_net_st_rx:     db `NET: rx_pkts=`,0
 k_net_st_tx:     db ` tx_pkts=`,0
 k_net_st_http:   db ` http_reqs=`,0
 c_net:           db `net`,0
+k_net_tok_url:   db `NET: http://`,0
+k_net_tok_port:  db `:8080 [`,0
+k_net_tok_rb:    db `]  Bearer `,0
+k_net_notok_ln:  db `NET: hardware entropy unavailable; protected routes disabled`,10,0
 
 ; HUD Card 5 Network Line strings
 k_hud_net_lbl:   db `NET  : `,0
