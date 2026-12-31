@@ -742,6 +742,13 @@ net_print_status:
     cmp byte [net_up],0
     jne .is_up
     say k_net_offline
+    say k_net_diag_stage
+    mov eax,[net_diag]
+    call print_dec
+    say k_net_diag_xid
+    mov eax,[net_xid]
+    call hex
+    call nl
     pop rbx
     ret
 .is_up:

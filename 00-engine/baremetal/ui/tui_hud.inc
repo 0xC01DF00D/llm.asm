@@ -1822,9 +1822,77 @@ tui_hud_refresh_cards:
     call fb_text1x
     jmp .done
 .net_off:
+    ; Show WHY the NIC is offline (net_diag stage, xid for unsupported MAC)
+    mov eax,[net_diag]
+    lea rsi,[k_hud_net_off]
+    cmp eax,1
+    jne .no_chk_nopci
+    lea rsi,[k_hud_net_off_nopci]
+    jmp .copy_str
+.no_chk_nopci:
+    cmp eax,2
+    jne .no_chk_bar
+    lea rsi,[k_hud_net_off_bar]
+    jmp .copy_str
+.no_chk_bar:
+    cmp eax,3
+    jne .no_chk_init
+    lea rsi,[k_hud_net_off_init]
+    jmp .copy_str
+.no_chk_init:
+    cmp eax,32
+    jne .no_chk_mac
+    lea rsi,[k_hud_net_off_mac]
+    jmp .copy_str
+.no_chk_mac:
+    cmp eax,31
+    jne .copy_str
+    lea rsi,[k_hud_net_off_xid]
+    lea rdi,[net_fmt_buf]
+.cp_xid:
+    mov al,[rsi]
+    test al,al
+    jz .xid_hex
+    mov [rdi],al
+    inc rdi
+    inc rsi
+    jmp .cp_xid
+.xid_hex:
+    ; append the 3 hex digits of net_xid (bits 11..0)
+    mov eax,[net_xid]
+    mov ecx,12
+.xid_lp:
+    sub ecx,4
+    mov edx,eax
+    shr edx,cl
+    and edx,15
+    cmp edx,9
+    jbe .xid_d
+    add edx,7
+.xid_d:
+    add edx,'0'
+    mov [rdi],dl
+    inc rdi
+    test ecx,ecx
+    jnz .xid_lp
+    mov byte [rdi],0
+    jmp .off_draw
+.copy_str:
+    lea rdi,[net_fmt_buf]
+.cp_lp:
+    mov al,[rsi]
+    test al,al
+    jz .cp_done
+    mov [rdi],al
+    inc rdi
+    inc rsi
+    jmp .cp_lp
+.cp_done:
+    mov byte [rdi],0
+.off_draw:
     mov edi,866
     mov esi,734
-    lea rdx,[k_hud_net_off]
+    lea rdx,[net_fmt_buf]
     mov ecx,[os_theme+TH_MUTED]
     mov r8d,[os_theme+TH_BG_PANEL]
     call fb_text1x

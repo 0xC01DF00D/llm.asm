@@ -24,6 +24,13 @@ c_net:           db `net`,0
 ; HUD Card 5 Network Line strings
 k_hud_net_lbl:   db `NET  : `,0
 k_hud_net_off:   db `OFFLINE (no NIC)`,0
+k_hud_net_off_nopci: db `OFFLINE (no PCI NIC)`,0
+k_hud_net_off_bar:   db `OFFLINE (BAR unmapped)`,0
+k_hud_net_off_init:  db `OFFLINE (init failed)`,0
+k_hud_net_off_mac:   db `OFFLINE (bad MAC)`,0
+k_hud_net_off_xid:   db `OFFLINE xid=`,0
+k_net_diag_stage: db `NET: diag_stage=`,0
+k_net_diag_xid:   db ` xid=0x`,0
 k_hud_tun_lbl:   db `TUN  : `,0
 k_hud_tun_serving: db ` serving`,0
 k_hud_tun_conn:    db ` connecting`,0
