@@ -1102,6 +1102,14 @@ net_print_status_chat:
     lea rdi,[k_net_up]
 .lk:
     call wm_chat_puts
+    lea rdi,[k_net_chat_rx]
+    call wm_chat_puts
+    mov rdi,[net_rx_pkts]
+    call wm_chat_print_u64
+    lea rdi,[k_net_chat_tx]
+    call wm_chat_puts
+    mov rdi,[net_tx_pkts]
+    call wm_chat_print_u64
     lea rdi,[k_net_nl]
     call wm_chat_puts
     call net_print_token_line

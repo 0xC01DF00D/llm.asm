@@ -247,7 +247,7 @@ tbm_reset_state:
     mov dword [rdx],0
     lea rdi,[tbm_ping_ms]
     xor eax,eax
-    mov ecx,TBM_NCONN
+    mov ecx,TBM_NCONN*2
     rep stosd
     ret
 
@@ -258,6 +258,7 @@ tbm_reset_state:
 ; ---------------------------------------------------------------------------
 tunnel_bm_print_status:
     push rbx
+    push r12
     lea rdi,[k_tbm_st0]
     call wm_chat_puts
     call tunnel_bm_serving_count
@@ -323,8 +324,29 @@ tunnel_bm_print_status:
     call wm_chat_puts
     movzx edi,byte [tbm_busy]
     call wm_chat_print_u64
+    lea rdi,[k_tbm_st6]
+    call wm_chat_puts
+    call net_now_ms
+    mov r12,rax
+    xor ebx,ebx
+.s6:
+    test ebx,ebx
+    jz .s6n
+    lea rdi,[k_tbm_sep]
+    call wm_chat_puts
+.s6n:
+    mov eax,r12d
+    lea rdx,[tbm_rx_ms]
+    mov ecx,ebx
+    sub eax,[rdx+rcx*4]
+    mov edi,eax
+    call wm_chat_print_u64
+    inc ebx
+    cmp ebx,TBM_NCONN
+    jb .s6
     lea rdi,[k_tbm_nl]
     call wm_chat_puts
+    pop r12
     pop rbx
     ret
 %endif
@@ -424,6 +446,10 @@ tunnel_bm_udp_rx:
     mov r12d,r8d
     mov rbx,rdx
     mov r13d,ecx
+    call net_now_ms
+    lea rdx,[tbm_rx_ms]
+    mov ecx,r12d
+    mov [rdx+rcx*4],eax
     mov rax,QUIC_CTX_size
     imul rax,r12
     lea rdi,[tbm_quic]

@@ -16,6 +16,7 @@ tbm_busy:       resb 1                  ; proxy in progress (drop rx)
 tbm_cap_on:     resb 1                  ; capture mode for tcp_send
 reserve_align 8
 tbm_ping_ms:    resd TBM_NCONN          ; last keepalive timestamp
+tbm_rx_ms:      resd TBM_NCONN          ; last UDP datagram from the edge
 tbm_cap_len:    resd 1                  ; captured HTTP response length
 tbm_out:        resb 2048               ; outgoing packet buffer
 tbm_fin:        resb 512                ; tls13_build_fin_crypto output
